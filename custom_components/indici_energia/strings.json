@@ -1,0 +1,26 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Indici Energia",
+        "description": "Andamento mensile PUN (GME) e PSV (ARERA). Nessun account necessario.",
+        "data": { "months": "Mesi di storico" }
+      }
+    },
+    "abort": { "single_instance_allowed": "Indici Energia è già configurato." }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Indici Energia",
+        "data": { "months": "Mesi di storico" }
+      }
+    }
+  },
+  "issues": {
+    "fonte_non_leggibile": {
+      "title": "Indici Energia: fonte PUN/PSV non leggibile",
+      "description": "Lo scarico da GME/ARERA è fallito o il formato è cambiato. I sensori mostrano gli ultimi dati in cache; se persiste, il parser va aggiornato."
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Energy Indices",
+        "description": "Monthly PUN (GME) and PSV (ARERA) trend. No account needed.",
+        "data": { "months": "Months of history" }
+      }
+    },
+    "abort": { "single_instance_allowed": "Energy Indices is already configured." }
+  },
+  "options": {
+    "step": {
+      "init": { "title": "Energy Indices", "data": { "months": "Months of history" } }
+    }
+  },
+  "issues": {
+    "fonte_non_leggibile": {
+      "title": "Energy Indices: PUN/PSV source unreadable",
+      "description": "Download from GME/ARERA failed or the format changed. Sensors show last cached data; if it persists, the parser needs updating."
+    }
+  }
+}
