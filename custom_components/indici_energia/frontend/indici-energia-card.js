@@ -1,5 +1,5 @@
 // Indici Energia card — custom:indici-energia-card
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 const MESI = ["gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = (v, d = 3) => v == null || isNaN(v) ? "—" : Number(v).toFixed(d).replace(".", ",");
@@ -19,9 +19,10 @@ class IndiciEnergiaCard extends HTMLElement {
   static getStubConfig() { return {}; }
 
   _section(title, st, key, unit, cls, partialLabel) {
-    if (!st) return `<div class="row"><span class="name">${esc(title)}</span><span class="sub">non disponibile</span></div>`;
-    const a = st.attributes || {};
+    const a = (st && st.attributes) || {};
     const serie = a.serie_mensile || [];
+    if (!st || st.state === "unavailable" || st.state === "unknown" || !serie.length)
+      return `<div class="row"><span class="name">${esc(title)}</span><span class="sub">non disponibile</span></div>`;
     const last = serie[serie.length - 1] || {};
     const prev = a.mese_precedente || {};
     const max = Math.max(...serie.map(s => s[key] || 0), 0.0001);

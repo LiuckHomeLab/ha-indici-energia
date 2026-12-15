@@ -51,6 +51,10 @@ class _Base(CoordinatorEntity, SensorEntity):
         return (self.coordinator.data or {}).get(self._key, [])
 
     @property
+    def _errore(self) -> str | None:
+        return ((self.coordinator.data or {}).get("errori") or {}).get(self._key)
+
+    @property
     def available(self) -> bool:
         return bool(self._series)
 
@@ -81,6 +85,7 @@ class PunSensor(_Base):
             "fasce": last.get("fasce", {}),
             "fonte": "GME (MGP, media oraria del mese)",
             "aggiornato": self.coordinator.data.get("aggiornato"),
+            "errore_aggiornamento": self._errore,
             **sources.variations(series, "valore_kwh"),
         }
 
@@ -115,5 +120,6 @@ class PsvSensor(_Base):
             "ultimo_mese_chiuso": closed[-1] if closed else None,
             "fonte": "ARERA CMEM,m (mesi chiusi); mese corrente stimato",
             "aggiornato": self.coordinator.data.get("aggiornato"),
+            "errore_aggiornamento": self._errore,
             **sources.variations(series, "valore_smc"),
         }
