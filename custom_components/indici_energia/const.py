@@ -1,7 +1,7 @@
 """Costanti per Indici Energia."""
 
 DOMAIN = "indici_energia"
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 
 CONF_MONTHS = "months"
 DEFAULT_MONTHS = 24
