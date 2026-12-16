@@ -96,10 +96,13 @@ def aggregate_pun(rows: list[tuple[dt.date, int, float]], today: dt.date) -> dic
     for day, hour, value in rows:
         key = f"{day.year:04d}-{day.month:02d}"
         slot = by_month.setdefault(key, {"sum": 0.0, "n": 0, "days": set(),
-                                         "fasce": {}})
+                                         "fasce": {}, "daily": {}})
         slot["sum"] += value
         slot["n"] += 1
         slot["days"].add(day)
+        d = slot["daily"].setdefault(day, [0.0, 0])
+        d[0] += value
+        d[1] += 1
         f = slot["fasce"].setdefault(fascia(day, hour), [0.0, 0])
         f[0] += value
         f[1] += 1
@@ -112,6 +115,16 @@ def aggregate_pun(rows: list[tuple[dt.date, int, float]], today: dt.date) -> dic
             "valore_kwh": round(slot["sum"] / slot["n"] / 1000, 6),
             "giorni": len(slot["days"]),
             "parziale": key >= current,
+            # Dettaglio giornaliero solo per il mese in corso: serve
+            # alla stima di chiusura, non gonfia lo storico in cache.
+            "giornaliero": (
+                [
+                    {"giorno": day.isoformat(),
+                     "valore_kwh": round(total / count / 1000, 6)}
+                    for day, (total, count) in sorted(slot["daily"].items())
+                ]
+                if key >= current else []
+            ),
             "fasce": {
                 name: round(total / count / 1000, 6)
                 for name, (total, count) in sorted(slot["fasce"].items())

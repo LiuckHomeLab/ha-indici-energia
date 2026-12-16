@@ -1,5 +1,5 @@
 // Indici Energia card — custom:indici-energia-card
-const VERSION = "0.1.2";
+const VERSION = "0.2.0";
 const MESI = ["gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = (v, d = 3) => v == null || isNaN(v) ? "—" : Number(v).toFixed(d).replace(".", ",");
@@ -38,12 +38,25 @@ class IndiciEnergiaCard extends HTMLElement {
       ? `${MESI[parseInt(prev.mese.slice(5), 10) - 1]} ${fmt(prev[key])}` +
         (a.variazione_anno_pct != null ? ` · anno ${a.variazione_anno_pct > 0 ? "+" : ""}${fmt(a.variazione_anno_pct, 1)}%` : "")
       : "";
+    const fasce = a.fasce && a.fasce.F1 != null
+      ? `<div class="chips">${["F1","F2","F3"].map(f =>
+          `<span class="chip">${f} <b>${fmt(a.fasce[f])}</b></span>`).join("")}</div>` : "";
+    const stats = a.media_12_mesi != null
+      ? `<div class="delta">media 12 mesi ${fmt(a.media_12_mesi)} · min ${fmt(a.minimo && a.minimo.valore)} (${esc(a.minimo && a.minimo.mese)}) · max ${fmt(a.massimo && a.massimo.valore)} (${esc(a.massimo && a.massimo.mese)})</div>` : "";
+    const prev2 = a.previsione_chiusura
+      ? `<div class="delta">chiusura mese stimata <b>${fmt(a.previsione_chiusura.valore_kwh_stimato)} €/kWh</b> (${a.previsione_chiusura.giorni_inclusi}/${a.previsione_chiusura.giorni_mese} giorni)</div>` : "";
+    const cf = a.confronto;
+    const confronto = cf
+      ? `<div class="delta ${cf.conviene_valutare_cambio ? "good" : ""}">tuo fisso <b>${fmt(cf.prezzo_fisso)}</b> vs indicizzato <b>${fmt(cf.prezzo_indicizzato)}</b> ${esc(unit)}` +
+        (cf.risparmio_mese_eur != null
+          ? ` · ${cf.risparmio_mese_eur > 0 ? "risparmio stimato" : "costo extra stimato"} <b>${fmt(Math.abs(cf.risparmio_mese_eur), 2)} €/mese</b>` : "") +
+        (cf.conviene_valutare_cambio ? ` · <b>conviene valutare cambio</b>` : "") + `</div>` : "";
     return `
       <div class="row"><span class="name">${esc(title)}</span>
         <span><span class="val">${fmt(last[key])}</span>
         <span class="unit">${esc(unit)} · ${MESI[parseInt((last.mese || "2026-01").slice(5), 10) - 1]}${last.parziale ? " " + partialLabel : ""}</span></span></div>
       <div class="delta">${esc(delta)}</div>
-      <div class="bars">${bars}</div>`;
+      <div class="bars">${bars}</div>${fasce}${prev2}${stats}${confronto}`;
   }
 
   _render() {
@@ -70,7 +83,12 @@ class IndiciEnergiaCard extends HTMLElement {
       .row{display:flex;justify-content:space-between;align-items:baseline;margin-top:14px}
       .name{font-weight:700}.val{font-size:26px;font-weight:800}
       .unit{color:var(--secondary-text-color);font-size:13px}
-      .delta{color:#ff9f0a;font-size:13px;min-height:16px}
+      .delta{color:#ff9f0a;font-size:13px;min-height:16px;margin-top:6px}
+      .delta.good{color:#30d158}
+      .chips{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+      .chip{background:var(--secondary-background-color);border-radius:999px;
+        padding:4px 10px;font-size:12px;color:var(--secondary-text-color)}
+      .chip b{color:var(--primary-text-color)}
       .bars{display:flex;align-items:flex-end;gap:3px;height:104px;margin-top:10px;
         border-bottom:1px solid var(--divider-color)}
       .b{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;height:100%;justify-content:flex-end;min-width:0}

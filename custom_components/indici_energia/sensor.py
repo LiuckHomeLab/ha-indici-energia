@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime as dt
+
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -13,7 +15,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from . import sources
+from . import compare, sources
 from .const import DOMAIN, VERSION
 from .coordinator import IndiciCoordinator
 
@@ -86,6 +88,11 @@ class PunSensor(_Base):
             "fonte": "GME (MGP, media oraria del mese)",
             "aggiornato": self.coordinator.data.get("aggiornato"),
             "errore_aggiornamento": self._errore,
+            "previsione_chiusura": compare.forecast_pun(
+                series, dt.date.today()
+            ),
+            "confronto": (self.coordinator.data.get("confronto") or {}).get("luce"),
+            **compare.series_stats(series, "valore_kwh"),
             **sources.variations(series, "valore_kwh"),
         }
 
@@ -121,5 +128,7 @@ class PsvSensor(_Base):
             "fonte": "ARERA CMEM,m (mesi chiusi); mese corrente stimato",
             "aggiornato": self.coordinator.data.get("aggiornato"),
             "errore_aggiornamento": self._errore,
+            "confronto": (self.coordinator.data.get("confronto") or {}).get("gas"),
+            **compare.series_stats(series, "valore_smc"),
             **sources.variations(series, "valore_smc"),
         }

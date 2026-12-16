@@ -21,12 +21,28 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from . import sources
+from . import compare, sources
 from .const import (
     AMECONVIENE_URL,
     ARERA_URL,
+    CONF_BILLY_ENTITY,
+    CONF_CONSUMO_GAS,
+    CONF_CONSUMO_LUCE,
     CONF_MONTHS,
+    CONF_NOTIFY,
+    CONF_PREZZO_GAS,
+    CONF_PREZZO_LUCE,
+    CONF_QUOTA_GAS,
+    CONF_QUOTA_IND_GAS,
+    CONF_QUOTA_IND_LUCE,
+    CONF_QUOTA_LUCE,
+    CONF_SPREAD_GAS,
+    CONF_SPREAD_LUCE,
+    DEFAULT_CONSUMO_GAS,
+    DEFAULT_CONSUMO_LUCE,
     DEFAULT_MONTHS,
+    DEFAULT_SPREAD_GAS,
+    DEFAULT_SPREAD_LUCE,
     DOMAIN,
     GME_HEADERS,
     GME_URL,
@@ -80,11 +96,8 @@ class IndiciCoordinator(DataUpdateCoordinator):
             update_interval=dt.timedelta(hours=6),
         )
         self.entry = entry
-        self.months = int(
-            entry.options.get(CONF_MONTHS)
-            or entry.data.get(CONF_MONTHS)
-            or DEFAULT_MONTHS
-        )
+        self.config = compare.merge_config(entry.data, entry.options)
+        self.months = int(self.config.get(CONF_MONTHS) or DEFAULT_MONTHS)
         self._store = Store(hass, 1, f"{DOMAIN}.cache")
         self._cache: dict = {}
         self._loaded = False
@@ -249,10 +262,90 @@ class IndiciCoordinator(DataUpdateCoordinator):
             "fonte_mese_corrente": fonte,
             "aggiornato": today.isoformat(),
             "errori": errors,
+            "confronto": self._confronto(pun_series, psv_series),
         }
+        await self._notify_alerts(data)
         self._cache["last"] = data
         await self._store.async_save(self._cache)
         return data
+
+    def _billy_prices(self) -> dict:
+        """Prezzi da sensore Billy opzionale, senza dipendere dai suoi interni.
+
+        Se il sensore configurato espone attributi prezzo_luce/prezzo_gas
+        (o varianti), li usa per i campi non impostati a mano.
+        """
+        entity = self.config.get(CONF_BILLY_ENTITY)
+        if not entity:
+            return {}
+        state = self.hass.states.get(entity)
+        if state is None:
+            return {}
+        attrs = state.attributes
+        out = {}
+        for key, names in [
+            (CONF_PREZZO_LUCE, ("prezzo_luce", "prezzo_kwh", "luce_eur_kwh")),
+            (CONF_PREZZO_GAS, ("prezzo_gas", "prezzo_smc", "gas_eur_smc")),
+            (CONF_QUOTA_LUCE, ("quota_luce", "quota_fissa_luce")),
+            (CONF_QUOTA_GAS, ("quota_gas", "quota_fissa_gas")),
+        ]:
+            for name in names:
+                if isinstance(attrs.get(name), (int, float)):
+                    out[key] = float(attrs[name])
+                    break
+        return out
+
+    def _confronto(self, pun_series, psv_series) -> dict:
+        cfg = {**self._billy_prices(), **self.config}
+        return {
+            "luce": compare.compare_offer(
+                fixed_price=cfg.get(CONF_PREZZO_LUCE),
+                fixed_fee=cfg.get(CONF_QUOTA_LUCE),
+                indexed_fee=cfg.get(CONF_QUOTA_IND_LUCE),
+                spread=float(cfg.get(CONF_SPREAD_LUCE) or DEFAULT_SPREAD_LUCE),
+                consumption=float(
+                    cfg.get(CONF_CONSUMO_LUCE) or DEFAULT_CONSUMO_LUCE
+                ),
+                series=pun_series, value_key="valore_kwh",
+            ),
+            "gas": compare.compare_offer(
+                fixed_price=cfg.get(CONF_PREZZO_GAS),
+                fixed_fee=cfg.get(CONF_QUOTA_GAS),
+                indexed_fee=cfg.get(CONF_QUOTA_IND_GAS),
+                spread=float(cfg.get(CONF_SPREAD_GAS) or DEFAULT_SPREAD_GAS),
+                consumption=float(
+                    cfg.get(CONF_CONSUMO_GAS) or DEFAULT_CONSUMO_GAS
+                ),
+                series=psv_series, value_key="valore_smc",
+            ),
+        }
+
+    async def _notify_alerts(self, data: dict) -> None:
+        """Notifica una sola volta alla transizione verso 'conviene'."""
+        service = self.config.get(CONF_NOTIFY)
+        previous = self._cache.get("alert", {})
+        current = {}
+        for kind in ("luce", "gas"):
+            confronto = (data.get("confronto") or {}).get(kind) or {}
+            current[kind] = bool(confronto.get("conviene_valutare_cambio"))
+            if service and current[kind] and not previous.get(kind):
+                domain, _, name = str(service).partition(".")
+                if domain and name:
+                    unit = "€/kWh" if kind == "luce" else "€/Smc"
+                    await self.hass.services.async_call(
+                        domain, name,
+                        {
+                            "title": "💡 Indici Energia: valutare cambio offerta",
+                            "message": (
+                                f"{kind.capitalize()}: indicizzato stimato "
+                                f"{confronto['prezzo_indicizzato']:.3f} {unit} "
+                                f"contro fisso {confronto['prezzo_fisso']:.3f} "
+                                f"{unit} (indice {confronto['mese_indice']})."
+                            ),
+                        },
+                        blocking=False,
+                    )
+        self._cache["alert"] = current
 
 
 class _PartialSourceError(Exception):

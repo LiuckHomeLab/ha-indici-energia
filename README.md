@@ -30,7 +30,25 @@ fornitore_gas: Duferco
 ```
 
 Barre mensili gialle (PUN) e blu (PSV), mese in corso tratteggiato,
-riga di confronto con prezzo stimato indice + spread.
+fasce F1/F2/F3, media 12 mesi, min/max, chiusura PUN stimata e
+confronto col tuo prezzo fisso.
+
+## Confronto bolletta e alert cambio offerta
+
+Nelle opzioni puoi impostare prezzo fisso attuale luce/gas, quote
+fisse, consumi tipici e spread indicizzato tipico (default luce
+0,015 €/kWh, gas 0,045 €/Smc). La card e gli attributi `confronto`
+mostrano fisso vs indicizzato sull'ultimo mese chiuso, differenza
+unitaria e risparmio/costo stimato al mese. I binary sensor
+`binary_sensor.indici_energia_cambio_luce` / `_cambio_gas` si
+accendono quando indicizzato < fisso su un mese chiuso; con un
+servizio notify configurato arriva una sola notifica alla transizione.
+In alternativa/aggiunta, un sensore Billy opzionale può fornire gli
+attributi `prezzo_luce`/`prezzo_gas` (i valori manuali hanno priorità).
+Svuotare un campo opzionale lo cancella davvero.
+
+La chiusura PUN del mese in corso è stimata dai giorni già pubblicati
+(giorni restanti alla media degli ultimi 7) ed etichettata come stima.
 
 ## Fonti e limiti
 
@@ -42,7 +60,10 @@ riga di confronto con prezzo stimato indice + spread.
   Conversione €/Smc = €/MWh × 0,010700 (PCS di riferimento).
 - **PSV mese corrente**: stima dalla media mensile in corso pubblicata
   da ameconviene.it su dati GME, una richiesta al giorno; se non
-  disponibile si mostra l'ultimo mese chiuso ARERA.
+  disponibile si mostra l'ultimo mese chiuso ARERA. Un PSV giornaliero
+  non è incluso: non esiste una fonte gratuita stabile (i valori
+  giornalieri ufficiali sono a pagamento via ICIS Heren), e aumentare
+  lo scraping di siti fragili non vale il rischio.
 - Aggiornamento una volta al giorno; storico in cache locale. Se una
   fonte cambia formato, i sensori restano sugli ultimi dati e compare
   un avviso in *Riparazioni*.

@@ -4,16 +4,46 @@
       "user": {
         "title": "Indici Energia",
         "description": "Andamento mensile PUN (GME) e PSV (ARERA). Nessun account necessario.",
-        "data": { "months": "Mesi di storico" }
+        "data": {
+          "months": "Mesi di storico",
+          "prezzo_luce": "Prezzo luce fisso attuale (€/kWh)",
+          "quota_luce": "Quota fissa luce (€/mese)",
+          "quota_indicizzata_luce": "Quota fissa offerta indicizzata luce (€/mese, vuoto = uguale)",
+          "consumo_luce_kwh": "Consumo luce tipico (kWh/mese)",
+          "spread_luce": "Spread indicizzato luce tipico (€/kWh)",
+          "prezzo_gas": "Prezzo gas fisso attuale (€/Smc)",
+          "quota_gas": "Quota fissa gas (€/mese)",
+          "quota_indicizzata_gas": "Quota fissa offerta indicizzata gas (€/mese, vuoto = uguale)",
+          "consumo_gas_smc": "Consumo gas tipico (Smc/mese)",
+          "spread_gas": "Spread indicizzato gas tipico (€/Smc)",
+          "billy_entity": "Sensore Billy (opzionale)",
+          "notify_service": "Servizio notifica alert (es. notify.famiglia, opzionale)"
+        }
       }
     },
-    "abort": { "single_instance_allowed": "Indici Energia è già configurato." }
+    "abort": {
+      "single_instance_allowed": "Indici Energia è già configurato."
+    }
   },
   "options": {
     "step": {
       "init": {
         "title": "Indici Energia",
-        "data": { "months": "Mesi di storico" }
+        "data": {
+          "months": "Mesi di storico",
+          "prezzo_luce": "Prezzo luce fisso attuale (€/kWh)",
+          "quota_luce": "Quota fissa luce (€/mese)",
+          "quota_indicizzata_luce": "Quota fissa offerta indicizzata luce (€/mese, vuoto = uguale)",
+          "consumo_luce_kwh": "Consumo luce tipico (kWh/mese)",
+          "spread_luce": "Spread indicizzato luce tipico (€/kWh)",
+          "prezzo_gas": "Prezzo gas fisso attuale (€/Smc)",
+          "quota_gas": "Quota fissa gas (€/mese)",
+          "quota_indicizzata_gas": "Quota fissa offerta indicizzata gas (€/mese, vuoto = uguale)",
+          "consumo_gas_smc": "Consumo gas tipico (Smc/mese)",
+          "spread_gas": "Spread indicizzato gas tipico (€/Smc)",
+          "billy_entity": "Sensore Billy (opzionale)",
+          "notify_service": "Servizio notifica alert (es. notify.famiglia, opzionale)"
+        }
       }
     }
   },

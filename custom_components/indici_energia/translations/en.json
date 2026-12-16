@@ -4,14 +4,47 @@
       "user": {
         "title": "Energy Indices",
         "description": "Monthly PUN (GME) and PSV (ARERA) trend. No account needed.",
-        "data": { "months": "Months of history" }
+        "data": {
+          "months": "History months",
+          "prezzo_luce": "Current fixed electricity price (€/kWh)",
+          "quota_luce": "Electricity fixed fee (€/month)",
+          "quota_indicizzata_luce": "Indexed offer electricity fee (€/month, empty = same)",
+          "consumo_luce_kwh": "Typical electricity use (kWh/month)",
+          "spread_luce": "Typical indexed electricity spread (€/kWh)",
+          "prezzo_gas": "Current fixed gas price (€/Smc)",
+          "quota_gas": "Gas fixed fee (€/month)",
+          "quota_indicizzata_gas": "Indexed offer gas fee (€/month, empty = same)",
+          "consumo_gas_smc": "Typical gas use (Smc/month)",
+          "spread_gas": "Typical indexed gas spread (€/Smc)",
+          "billy_entity": "Billy sensor (optional)",
+          "notify_service": "Alert notify service (e.g. notify.family, optional)"
+        }
       }
     },
-    "abort": { "single_instance_allowed": "Energy Indices is already configured." }
+    "abort": {
+      "single_instance_allowed": "Energy Indices is already configured."
+    }
   },
   "options": {
     "step": {
-      "init": { "title": "Energy Indices", "data": { "months": "Months of history" } }
+      "init": {
+        "title": "Energy Indices",
+        "data": {
+          "months": "History months",
+          "prezzo_luce": "Current fixed electricity price (€/kWh)",
+          "quota_luce": "Electricity fixed fee (€/month)",
+          "quota_indicizzata_luce": "Indexed offer electricity fee (€/month, empty = same)",
+          "consumo_luce_kwh": "Typical electricity use (kWh/month)",
+          "spread_luce": "Typical indexed electricity spread (€/kWh)",
+          "prezzo_gas": "Current fixed gas price (€/Smc)",
+          "quota_gas": "Gas fixed fee (€/month)",
+          "quota_indicizzata_gas": "Indexed offer gas fee (€/month, empty = same)",
+          "consumo_gas_smc": "Typical gas use (Smc/month)",
+          "spread_gas": "Typical indexed gas spread (€/Smc)",
+          "billy_entity": "Billy sensor (optional)",
+          "notify_service": "Alert notify service (e.g. notify.family, optional)"
+        }
+      }
     }
   },
   "issues": {
