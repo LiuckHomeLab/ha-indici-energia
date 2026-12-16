@@ -9,11 +9,11 @@ effettivo = prezzo materia prima in bolletta − indice del mese.
 
 ## Sensori
 
-- `sensor.pun_mensile` — media PUN del mese in corso in €/kWh (parziale,
+- `sensor.indici_energia_pun_mensile` — media PUN del mese in corso in €/kWh (parziale,
   si consolida a fine mese). Attributi: `serie_mensile` (12/24/36 mesi),
   `fasce` F1/F2/F3 del mese, `mese_precedente`, `variazione_mese_pct`,
   `variazione_anno_pct`, `giorni_inclusi`.
-- `sensor.psv_mensile` — PSV del mese in corso in €/Smc, **stimato** ed
+- `sensor.indici_energia_psv_mensile` — PSV del mese in corso in €/Smc, **stimato** ed
   etichettato (`stima: true`, `fonte_mese_corrente: stima`); i mesi
   chiusi sono i valori ufficiali ARERA CMEM,m. Attributi analoghi più
   `ultimo_mese_chiuso`.

@@ -1,5 +1,5 @@
 // Indici Energia card — custom:indici-energia-card
-const VERSION = "0.1.1";
+const VERSION = "0.1.2";
 const MESI = ["gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = (v, d = 3) => v == null || isNaN(v) ? "—" : Number(v).toFixed(d).replace(".", ",");
@@ -7,8 +7,8 @@ const fmt = (v, d = 3) => v == null || isNaN(v) ? "—" : Number(v).toFixed(d).r
 class IndiciEnergiaCard extends HTMLElement {
   setConfig(config) {
     this._config = {
-      pun_entity: "sensor.pun_mensile",
-      psv_entity: "sensor.psv_mensile",
+      pun_entity: "sensor.indici_energia_pun_mensile",
+      psv_entity: "sensor.indici_energia_psv_mensile",
       spread_luce: null, spread_gas: null,
       fornitore_luce: "Octopus", fornitore_gas: "Duferco",
       ...config,
