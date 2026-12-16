@@ -63,10 +63,10 @@ def _schema(current: dict) -> vol.Schema:
         )
     }
     for key, sel in [
-        (CONF_PREZZO_LUCE, _NUM("€/kWh", 0.0001, 2)),
+        (CONF_PREZZO_LUCE, _NUM("€/kWh", "any", 2)),
         (CONF_QUOTA_LUCE, _NUM("€/mese", 0.5, 100)),
         (CONF_QUOTA_IND_LUCE, _NUM("€/mese", 0.5, 100)),
-        (CONF_PREZZO_GAS, _NUM("€/Smc", 0.0001, 5)),
+        (CONF_PREZZO_GAS, _NUM("€/Smc", "any", 5)),
         (CONF_QUOTA_GAS, _NUM("€/mese", 0.5, 100)),
         (CONF_QUOTA_IND_GAS, _NUM("€/mese", 0.5, 100)),
         (CONF_BILLY_ENTITY, selector.EntitySelector(
