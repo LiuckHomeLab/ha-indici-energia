@@ -9,9 +9,11 @@ from homeassistant.helpers import selector
 
 from .compare import merge_config
 from .const import (
-    CONF_BILLY_ENTITY,
+    CONF_ANTICIPO_SCADENZA,
     CONF_CONSUMO_GAS,
+    CONF_CONSUMO_GAS_ENTITY,
     CONF_CONSUMO_LUCE,
+    CONF_CONSUMO_LUCE_ENTITY,
     CONF_MONTHS,
     CONF_NOTIFY,
     CONF_PREZZO_GAS,
@@ -20,23 +22,26 @@ from .const import (
     CONF_QUOTA_IND_GAS,
     CONF_QUOTA_IND_LUCE,
     CONF_QUOTA_LUCE,
+    CONF_SCADENZA_GAS,
+    CONF_SCADENZA_LUCE,
     CONF_SPREAD_GAS,
     CONF_SPREAD_LUCE,
-    DEFAULT_CONSUMO_GAS,
-    DEFAULT_CONSUMO_LUCE,
+    DEFAULT_ANTICIPO_SCADENZA,
     DEFAULT_MONTHS,
-    DEFAULT_SPREAD_GAS,
-    DEFAULT_SPREAD_LUCE,
     DOMAIN,
     MONTH_CHOICES,
     OPTIONAL_KEYS,
 )
 
-_NUM = lambda unit, step=0.001, maxv=10: selector.NumberSelector(
+# step "any": prezzi/spread con 4+ decimali (es. 0,1496 €/kWh).
+_NUM = lambda unit, step="any", maxv=10: selector.NumberSelector(
     selector.NumberSelectorConfig(
         min=0, max=maxv, step=step, unit_of_measurement=unit,
         mode=selector.NumberSelectorMode.BOX,
     )
+)
+_ENTITY = lambda: selector.EntitySelector(
+    selector.EntitySelectorConfig(domain="sensor")
 )
 
 
@@ -62,41 +67,45 @@ def _schema(current: dict) -> vol.Schema:
             )
         )
     }
+    # Tutti opzionali e senza default inventati: svuotare cancella davvero.
     for key, sel in [
         (CONF_PREZZO_LUCE, _NUM("€/kWh", "any", 2)),
-        (CONF_QUOTA_LUCE, _NUM("€/mese", 0.5, 100)),
-        (CONF_QUOTA_IND_LUCE, _NUM("€/mese", 0.5, 100)),
+        (CONF_QUOTA_LUCE, _NUM("€/mese", "any", 100)),
+        (CONF_QUOTA_IND_LUCE, _NUM("€/mese", "any", 100)),
+        (CONF_SCADENZA_LUCE, selector.DateSelector()),
+        (CONF_CONSUMO_LUCE_ENTITY, _ENTITY()),
+        (CONF_CONSUMO_LUCE, _NUM("kWh/mese", "any", 10000)),
+        (CONF_SPREAD_LUCE, _NUM("€/kWh", "any", 1)),
         (CONF_PREZZO_GAS, _NUM("€/Smc", "any", 5)),
-        (CONF_QUOTA_GAS, _NUM("€/mese", 0.5, 100)),
-        (CONF_QUOTA_IND_GAS, _NUM("€/mese", 0.5, 100)),
-        (CONF_BILLY_ENTITY, selector.EntitySelector(
-            selector.EntitySelectorConfig(domain="sensor"))),
+        (CONF_QUOTA_GAS, _NUM("€/mese", "any", 100)),
+        (CONF_QUOTA_IND_GAS, _NUM("€/mese", "any", 100)),
+        (CONF_SCADENZA_GAS, selector.DateSelector()),
+        (CONF_CONSUMO_GAS_ENTITY, _ENTITY()),
+        (CONF_CONSUMO_GAS, _NUM("Smc/mese", "any", 5000)),
+        (CONF_SPREAD_GAS, _NUM("€/Smc", "any", 1)),
         (CONF_NOTIFY, selector.TextSelector()),
     ]:
         marker, s = opt(key, sel)
         fields[marker] = s
-    for key, default, unit, step, maxv in [
-        (CONF_CONSUMO_LUCE, DEFAULT_CONSUMO_LUCE, "kWh/mese", 10, 5000),
-        (CONF_SPREAD_LUCE, DEFAULT_SPREAD_LUCE, "€/kWh", 0.001, 1),
-        (CONF_CONSUMO_GAS, DEFAULT_CONSUMO_GAS, "Smc/mese", 5, 2000),
-        (CONF_SPREAD_GAS, DEFAULT_SPREAD_GAS, "€/Smc", 0.001, 1),
-    ]:
-        fields[vol.Required(
-            key, default=current.get(key, default)
-        )] = _NUM(unit, step, maxv)
+    fields[vol.Required(
+        CONF_ANTICIPO_SCADENZA,
+        default=current.get(CONF_ANTICIPO_SCADENZA, DEFAULT_ANTICIPO_SCADENZA),
+    )] = _NUM("giorni", 1, 365)
     return vol.Schema(fields)
 
 
 def _clean(user_input: dict) -> dict:
     """Valori da salvare: opzionali assenti = None esplicito (cancellati)."""
-    data = {CONF_MONTHS: int(user_input[CONF_MONTHS])}
+    anticipo = user_input.get(CONF_ANTICIPO_SCADENZA)
+    data = {
+        CONF_MONTHS: int(user_input[CONF_MONTHS]),
+        CONF_ANTICIPO_SCADENZA: int(
+            anticipo if anticipo is not None else DEFAULT_ANTICIPO_SCADENZA
+        ),
+    }
     for key in OPTIONAL_KEYS:
         value = user_input.get(key)
         data[key] = value if value not in ("", None) else None
-    for key in (CONF_CONSUMO_LUCE, CONF_SPREAD_LUCE,
-                CONF_CONSUMO_GAS, CONF_SPREAD_GAS):
-        if user_input.get(key) is not None:
-            data[key] = float(user_input[key])
     return data
 
 

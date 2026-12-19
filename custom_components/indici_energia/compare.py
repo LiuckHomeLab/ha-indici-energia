@@ -79,30 +79,121 @@ def forecast_pun(series: list[dict], today: dt.date) -> dict | None:
     }
 
 
+def parse_date(value) -> dt.date | None:
+    """Data ISO (o date) configurata; None se assente/non valida."""
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            return dt.date.fromisoformat(value.strip()[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def expiry_status(value, today: dt.date, advance_days: int) -> dict | None:
+    """Stato scadenza tariffa; None senza data (entità assenti).
+
+    `promemoria_attivo` da `advance_days` giorni prima in poi, anche a
+    scadenza superata, finché la data non viene aggiornata/cancellata.
+    """
+    expiry = parse_date(value)
+    if expiry is None:
+        return None
+    advance = max(int(advance_days or 0), 0)
+    days = (expiry - today).days
+    return {
+        "scadenza": expiry.isoformat(),
+        "giorni_alla_scadenza": days,
+        "anticipo_giorni": advance,
+        "promemoria_attivo": days <= advance,
+        "scaduta": days < 0,
+    }
+
+
+def resolve_consumption(*, entity_value, entity_id, manual, unit) -> dict:
+    """Consumo mensile reale: sensore se leggibile, altrimenti manuale.
+
+    Nessun default inventato: senza sensore né valore manuale il
+    denominatore è dichiarato non configurato e i costi mensili non
+    vengono calcolati.
+    """
+    sensor_unavailable = bool(entity_id) and entity_value is None
+    if entity_value is not None:
+        value, source = float(entity_value), f"sensore:{entity_id}"
+    elif manual is not None:
+        value, source = float(manual), "manuale"
+    else:
+        return {
+            "consumo_mese": None,
+            "consumo_fonte": None,
+            "denominatore_consumo": f"non configurato ({unit}/mese)",
+            "sensore_consumo_non_disponibile": sensor_unavailable,
+        }
+    return {
+        "consumo_mese": value,
+        "consumo_fonte": source,
+        "denominatore_consumo": f"{value:g} {unit}/mese ({source})",
+        "sensore_consumo_non_disponibile": sensor_unavailable,
+    }
+
+
 def compare_offer(
     *,
     fixed_price: float | None,
     fixed_fee: float | None,
     indexed_fee: float | None,
-    spread: float,
+    spread: float | None,
     consumption: float | None,
     series: list[dict],
     value_key: str,
-) -> dict | None:
+    consumption_info: dict | None = None,
+) -> dict:
     """Confronto prezzo fisso utente vs indicizzato (indice+spread).
 
     Usa l'ultimo mese chiuso: un mese parziale/stimato non deve far
     scattare l'alert cambio offerta. `risparmio_mese_eur` positivo =
-    l'indicizzato costa meno al consumo tipico configurato.
+    l'indicizzato costa meno al consumo dichiarato. Se manca prezzo
+    fisso, spread o mese chiuso il confronto è dichiarato non
+    disponibile con motivo, senza valori inventati. La proiezione
+    annua è ultimo mese chiuso x 12 (etichettata: non tiene conto
+    della stagionalità, specie gas).
     """
+    info = consumption_info or {
+        "consumo_mese": consumption,
+        "consumo_fonte": "manuale" if consumption is not None else None,
+        "denominatore_consumo": (
+            f"{consumption:g}/mese (manuale)"
+            if consumption is not None else "non configurato"
+        ),
+        "sensore_consumo_non_disponibile": False,
+    }
     closed = closed_months(series)
-    if fixed_price is None or not closed:
-        return None
+    motivo = None
+    if fixed_price is None:
+        motivo = "prezzo_fisso_non_configurato"
+    elif spread is None:
+        motivo = "spread_non_configurato"
+    elif not closed:
+        motivo = "indice_mese_chiuso_non_disponibile"
+    if motivo:
+        return {
+            "disponibile": False,
+            "motivo": motivo,
+            "prezzo_fisso": fixed_price,
+            "spread_tipico": spread,
+            "conviene_valutare_cambio": False,
+            **info,
+        }
     index_month = closed[-1]
     indexed_price = index_month[value_key] + spread
     fee_fixed = fixed_fee or 0.0
     fee_indexed = fee_fixed if indexed_fee is None else indexed_fee
     result = {
+        "disponibile": True,
+        "motivo": None,
         "mese_indice": index_month["mese"],
         "indice": index_month[value_key],
         "spread_tipico": spread,
@@ -111,13 +202,19 @@ def compare_offer(
         "differenza_unitaria": round(fixed_price - indexed_price, 6),
         "quota_fissa": fee_fixed,
         "quota_indicizzata": fee_indexed,
-        "consumo_mese": consumption,
         "conviene_valutare_cambio": indexed_price < fixed_price,
+        "base_annuo": "ultimo_mese_chiuso_x12",
+        **info,
     }
-    if consumption:
+    if consumption is not None:
         fixed_total = fixed_price * consumption + fee_fixed
         indexed_total = indexed_price * consumption + fee_indexed
         result["costo_mese_fisso_eur"] = round(fixed_total, 2)
         result["costo_mese_indicizzato_eur"] = round(indexed_total, 2)
         result["risparmio_mese_eur"] = round(fixed_total - indexed_total, 2)
+        result["costo_annuo_fisso_eur"] = round(fixed_total * 12, 2)
+        result["costo_annuo_indicizzato_eur"] = round(indexed_total * 12, 2)
+        result["risparmio_annuo_eur"] = round(
+            (fixed_total - indexed_total) * 12, 2
+        )
     return result

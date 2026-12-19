@@ -1,7 +1,7 @@
 """Costanti per Indici Energia."""
 
 DOMAIN = "indici_energia"
-VERSION = "0.2.3"
+VERSION = "0.3.0"
 
 CONF_MONTHS = "months"
 DEFAULT_MONTHS = 24
@@ -18,17 +18,28 @@ CONF_QUOTA_GAS = "quota_gas"
 CONF_QUOTA_IND_GAS = "quota_indicizzata_gas"
 CONF_CONSUMO_GAS = "consumo_gas_smc"        # Smc/mese tipici
 CONF_SPREAD_GAS = "spread_gas"
-CONF_BILLY_ENTITY = "billy_entity"          # sensore Billy opzionale
-CONF_NOTIFY = "notify_service"              # es. notify.famiglia
+CONF_SCADENZA_LUCE = "scadenza_tariffa_luce"  # data ISO opzionale
+CONF_SCADENZA_GAS = "scadenza_tariffa_gas"    # data ISO opzionale
+CONF_CONSUMO_LUCE_ENTITY = "consumo_luce_entity"  # sensore kWh/mese
+CONF_CONSUMO_GAS_ENTITY = "consumo_gas_entity"    # sensore Smc/mese
+CONF_ANTICIPO_SCADENZA = "anticipo_scadenza_giorni"
+CONF_NOTIFY = "notify_service"              # es. notify.famiglia, vuoto = nessuna
+# Chiave storica: Billy non espone il prezzo della materia prima, quindi
+# non è più letta; resta in OPTIONAL_KEYS solo per cancellarla dalle
+# opzioni al primo salvataggio dopo l'aggiornamento.
+CONF_BILLY_ENTITY = "billy_entity"
 
-DEFAULT_SPREAD_LUCE = 0.015
-DEFAULT_SPREAD_GAS = 0.045
-DEFAULT_CONSUMO_LUCE = 270
-DEFAULT_CONSUMO_GAS = 80
+DEFAULT_ANTICIPO_SCADENZA = 30
 
+# Nessun default inventato per spread/consumi: se non configurati il
+# confronto lo dichiara (non disponibile / solo differenza unitaria).
 OPTIONAL_KEYS = [
     CONF_PREZZO_LUCE, CONF_QUOTA_LUCE, CONF_QUOTA_IND_LUCE,
+    CONF_SCADENZA_LUCE, CONF_CONSUMO_LUCE_ENTITY, CONF_CONSUMO_LUCE,
+    CONF_SPREAD_LUCE,
     CONF_PREZZO_GAS, CONF_QUOTA_GAS, CONF_QUOTA_IND_GAS,
+    CONF_SCADENZA_GAS, CONF_CONSUMO_GAS_ENTITY, CONF_CONSUMO_GAS,
+    CONF_SPREAD_GAS,
     CONF_BILLY_ENTITY, CONF_NOTIFY,
 ]
 

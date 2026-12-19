@@ -6,18 +6,22 @@
         "description": "Andamento mensile PUN (GME) e PSV (ARERA). Nessun account necessario.",
         "data": {
           "months": "Mesi di storico",
-          "prezzo_luce": "Prezzo luce fisso attuale (€/kWh)",
+          "prezzo_luce": "Prezzo luce fisso attuale (€/kWh, vuoto = confronto luce non disponibile)",
           "quota_luce": "Quota fissa luce (€/mese)",
           "quota_indicizzata_luce": "Quota fissa offerta indicizzata luce (€/mese, vuoto = uguale)",
-          "consumo_luce_kwh": "Consumo luce tipico (kWh/mese)",
-          "spread_luce": "Spread indicizzato luce tipico (€/kWh)",
-          "prezzo_gas": "Prezzo gas fisso attuale (€/Smc)",
+          "scadenza_tariffa_luce": "Scadenza tariffa fissa luce (vuoto = nessun promemoria)",
+          "consumo_luce_entity": "Sensore consumo luce mensile reale (kWh/mese, opzionale)",
+          "consumo_luce_kwh": "Consumo luce mensile manuale (kWh/mese, vuoto = nessuno)",
+          "spread_luce": "Spread indicizzato luce (€/kWh, vuoto = confronto non disponibile)",
+          "prezzo_gas": "Prezzo gas fisso attuale (€/Smc, vuoto = confronto gas non disponibile)",
           "quota_gas": "Quota fissa gas (€/mese)",
           "quota_indicizzata_gas": "Quota fissa offerta indicizzata gas (€/mese, vuoto = uguale)",
-          "consumo_gas_smc": "Consumo gas tipico (Smc/mese)",
-          "spread_gas": "Spread indicizzato gas tipico (€/Smc)",
-          "billy_entity": "Sensore Billy (opzionale)",
-          "notify_service": "Servizio notifica alert (es. notify.famiglia, opzionale)"
+          "scadenza_tariffa_gas": "Scadenza tariffa fissa gas (vuoto = nessun promemoria)",
+          "consumo_gas_entity": "Sensore consumo gas mensile reale (Smc/mese, opzionale)",
+          "consumo_gas_smc": "Consumo gas mensile manuale (Smc/mese, vuoto = nessuno)",
+          "spread_gas": "Spread indicizzato gas (€/Smc, vuoto = confronto non disponibile)",
+          "notify_service": "Servizio notifica alert/scadenze (es. notify.famiglia, vuoto = nessuna)",
+          "anticipo_scadenza_giorni": "Anticipo promemoria scadenza (giorni)"
         }
       }
     },
@@ -31,18 +35,22 @@
         "title": "Indici Energia",
         "data": {
           "months": "Mesi di storico",
-          "prezzo_luce": "Prezzo luce fisso attuale (€/kWh)",
+          "prezzo_luce": "Prezzo luce fisso attuale (€/kWh, vuoto = confronto luce non disponibile)",
           "quota_luce": "Quota fissa luce (€/mese)",
           "quota_indicizzata_luce": "Quota fissa offerta indicizzata luce (€/mese, vuoto = uguale)",
-          "consumo_luce_kwh": "Consumo luce tipico (kWh/mese)",
-          "spread_luce": "Spread indicizzato luce tipico (€/kWh)",
-          "prezzo_gas": "Prezzo gas fisso attuale (€/Smc)",
+          "scadenza_tariffa_luce": "Scadenza tariffa fissa luce (vuoto = nessun promemoria)",
+          "consumo_luce_entity": "Sensore consumo luce mensile reale (kWh/mese, opzionale)",
+          "consumo_luce_kwh": "Consumo luce mensile manuale (kWh/mese, vuoto = nessuno)",
+          "spread_luce": "Spread indicizzato luce (€/kWh, vuoto = confronto non disponibile)",
+          "prezzo_gas": "Prezzo gas fisso attuale (€/Smc, vuoto = confronto gas non disponibile)",
           "quota_gas": "Quota fissa gas (€/mese)",
           "quota_indicizzata_gas": "Quota fissa offerta indicizzata gas (€/mese, vuoto = uguale)",
-          "consumo_gas_smc": "Consumo gas tipico (Smc/mese)",
-          "spread_gas": "Spread indicizzato gas tipico (€/Smc)",
-          "billy_entity": "Sensore Billy (opzionale)",
-          "notify_service": "Servizio notifica alert (es. notify.famiglia, opzionale)"
+          "scadenza_tariffa_gas": "Scadenza tariffa fissa gas (vuoto = nessun promemoria)",
+          "consumo_gas_entity": "Sensore consumo gas mensile reale (Smc/mese, opzionale)",
+          "consumo_gas_smc": "Consumo gas mensile manuale (Smc/mese, vuoto = nessuno)",
+          "spread_gas": "Spread indicizzato gas (€/Smc, vuoto = confronto non disponibile)",
+          "notify_service": "Servizio notifica alert/scadenze (es. notify.famiglia, vuoto = nessuna)",
+          "anticipo_scadenza_giorni": "Anticipo promemoria scadenza (giorni)"
         }
       }
     }

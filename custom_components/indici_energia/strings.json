@@ -6,18 +6,22 @@
         "description": "Andamento mensile PUN (GME) e PSV (ARERA). Nessun account necessario.",
         "data": {
           "months": "History months",
-          "prezzo_luce": "Current fixed electricity price (€/kWh)",
+          "prezzo_luce": "Current fixed electricity price (€/kWh, empty = comparison unavailable)",
           "quota_luce": "Electricity fixed fee (€/month)",
           "quota_indicizzata_luce": "Indexed offer electricity fee (€/month, empty = same)",
-          "consumo_luce_kwh": "Typical electricity use (kWh/month)",
-          "spread_luce": "Typical indexed electricity spread (€/kWh)",
-          "prezzo_gas": "Current fixed gas price (€/Smc)",
+          "scadenza_tariffa_luce": "Fixed electricity tariff expiry (empty = no reminder)",
+          "consumo_luce_entity": "Real monthly electricity use sensor (kWh/month, optional)",
+          "consumo_luce_kwh": "Manual monthly electricity use (kWh/month, empty = none)",
+          "spread_luce": "Indexed electricity spread (€/kWh, empty = comparison unavailable)",
+          "prezzo_gas": "Current fixed gas price (€/Smc, empty = comparison unavailable)",
           "quota_gas": "Gas fixed fee (€/month)",
           "quota_indicizzata_gas": "Indexed offer gas fee (€/month, empty = same)",
-          "consumo_gas_smc": "Typical gas use (Smc/month)",
-          "spread_gas": "Typical indexed gas spread (€/Smc)",
-          "billy_entity": "Billy sensor (optional)",
-          "notify_service": "Alert notify service (e.g. notify.family, optional)"
+          "scadenza_tariffa_gas": "Fixed gas tariff expiry (empty = no reminder)",
+          "consumo_gas_entity": "Real monthly gas use sensor (Smc/month, optional)",
+          "consumo_gas_smc": "Manual monthly gas use (Smc/month, empty = none)",
+          "spread_gas": "Indexed gas spread (€/Smc, empty = comparison unavailable)",
+          "notify_service": "Alert/expiry notify service (e.g. notify.family, empty = none)",
+          "anticipo_scadenza_giorni": "Expiry reminder advance (days)"
         }
       }
     },
@@ -31,18 +35,22 @@
         "title": "Indici Energia",
         "data": {
           "months": "History months",
-          "prezzo_luce": "Current fixed electricity price (€/kWh)",
+          "prezzo_luce": "Current fixed electricity price (€/kWh, empty = comparison unavailable)",
           "quota_luce": "Electricity fixed fee (€/month)",
           "quota_indicizzata_luce": "Indexed offer electricity fee (€/month, empty = same)",
-          "consumo_luce_kwh": "Typical electricity use (kWh/month)",
-          "spread_luce": "Typical indexed electricity spread (€/kWh)",
-          "prezzo_gas": "Current fixed gas price (€/Smc)",
+          "scadenza_tariffa_luce": "Fixed electricity tariff expiry (empty = no reminder)",
+          "consumo_luce_entity": "Real monthly electricity use sensor (kWh/month, optional)",
+          "consumo_luce_kwh": "Manual monthly electricity use (kWh/month, empty = none)",
+          "spread_luce": "Indexed electricity spread (€/kWh, empty = comparison unavailable)",
+          "prezzo_gas": "Current fixed gas price (€/Smc, empty = comparison unavailable)",
           "quota_gas": "Gas fixed fee (€/month)",
           "quota_indicizzata_gas": "Indexed offer gas fee (€/month, empty = same)",
-          "consumo_gas_smc": "Typical gas use (Smc/month)",
-          "spread_gas": "Typical indexed gas spread (€/Smc)",
-          "billy_entity": "Billy sensor (optional)",
-          "notify_service": "Alert notify service (e.g. notify.family, optional)"
+          "scadenza_tariffa_gas": "Fixed gas tariff expiry (empty = no reminder)",
+          "consumo_gas_entity": "Real monthly gas use sensor (Smc/month, optional)",
+          "consumo_gas_smc": "Manual monthly gas use (Smc/month, empty = none)",
+          "spread_gas": "Indexed gas spread (€/Smc, empty = comparison unavailable)",
+          "notify_service": "Alert/expiry notify service (e.g. notify.family, empty = none)",
+          "anticipo_scadenza_giorni": "Expiry reminder advance (days)"
         }
       }
     }

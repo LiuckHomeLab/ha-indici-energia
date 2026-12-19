@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import time
 
 import aiohttp
 
@@ -17,6 +18,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -25,9 +27,11 @@ from . import compare, sources
 from .const import (
     AMECONVIENE_URL,
     ARERA_URL,
-    CONF_BILLY_ENTITY,
+    CONF_ANTICIPO_SCADENZA,
     CONF_CONSUMO_GAS,
+    CONF_CONSUMO_GAS_ENTITY,
     CONF_CONSUMO_LUCE,
+    CONF_CONSUMO_LUCE_ENTITY,
     CONF_MONTHS,
     CONF_NOTIFY,
     CONF_PREZZO_GAS,
@@ -36,13 +40,12 @@ from .const import (
     CONF_QUOTA_IND_GAS,
     CONF_QUOTA_IND_LUCE,
     CONF_QUOTA_LUCE,
+    CONF_SCADENZA_GAS,
+    CONF_SCADENZA_LUCE,
     CONF_SPREAD_GAS,
     CONF_SPREAD_LUCE,
-    DEFAULT_CONSUMO_GAS,
-    DEFAULT_CONSUMO_LUCE,
+    DEFAULT_ANTICIPO_SCADENZA,
     DEFAULT_MONTHS,
-    DEFAULT_SPREAD_GAS,
-    DEFAULT_SPREAD_LUCE,
     DOMAIN,
     GME_HEADERS,
     GME_URL,
@@ -101,6 +104,33 @@ class IndiciCoordinator(DataUpdateCoordinator):
         self._store = Store(hass, 1, f"{DOMAIN}.cache")
         self._cache: dict = {}
         self._loaded = False
+        self._last_local_refresh = 0.0
+        # Consumo reale da sensore: ricalcola il confronto in locale
+        # (niente scarichi) al cambio, con throttle anti-raffica.
+        entities = [
+            self.config.get(k)
+            for k in (CONF_CONSUMO_LUCE_ENTITY, CONF_CONSUMO_GAS_ENTITY)
+            if self.config.get(k)
+        ]
+        if entities:
+            entry.async_on_unload(
+                async_track_state_change_event(
+                    hass, entities, self._consumption_changed
+                )
+            )
+
+    def _consumption_changed(self, _event) -> None:
+        now = time.monotonic()
+        if now - self._last_local_refresh < 60 or not self.data:
+            return
+        self._last_local_refresh = now
+        data = dict(self.data)
+        data["confronto"] = self._confronto(
+            data.get("pun") or [], data.get("psv") or []
+        )
+        data["scadenze"] = self._scadenze(dt_util.now().date())
+        self.async_set_updated_data(data)
+        self.hass.async_create_task(self._notify_alerts(data))
 
     async def _fetch(self, url: str, params=None, headers=None) -> bytes:
         session = async_get_clientsession(self.hass)
@@ -212,7 +242,17 @@ class IndiciCoordinator(DataUpdateCoordinator):
                 and dt_util.now().hour >= 15 \
                 and last.get("pun") and last.get("psv") \
                 and not last.get("errori"):
-            return last
+            # Serie già scaricate oggi: ricalcola comunque confronto e
+            # scadenze (consumo reale/data cambiano senza nuovi scarichi).
+            data = dict(last)
+            data["confronto"] = self._confronto(
+                data.get("pun") or [], data.get("psv") or []
+            )
+            data["scadenze"] = self._scadenze(today)
+            await self._notify_alerts(data)
+            self._cache["last"] = data
+            await self._store.async_save(self._cache)
+            return data
 
         errors: dict[str, str] = {}
 
@@ -263,65 +303,100 @@ class IndiciCoordinator(DataUpdateCoordinator):
             "aggiornato": today.isoformat(),
             "errori": errors,
             "confronto": self._confronto(pun_series, psv_series),
+            "scadenze": self._scadenze(today),
         }
         await self._notify_alerts(data)
         self._cache["last"] = data
         await self._store.async_save(self._cache)
         return data
 
-    def _billy_prices(self) -> dict:
-        """Prezzi da sensore Billy opzionale, senza dipendere dai suoi interni.
-
-        Se il sensore configurato espone attributi prezzo_luce/prezzo_gas
-        (o varianti), li usa per i campi non impostati a mano.
-        """
-        entity = self.config.get(CONF_BILLY_ENTITY)
+    def _entity_consumption(self, entity, units) -> float | None:
+        """Valore mensile dal sensore configurato, se leggibile e coerente."""
         if not entity:
-            return {}
+            return None
         state = self.hass.states.get(entity)
-        if state is None:
-            return {}
-        attrs = state.attributes
-        out = {}
-        for key, names in [
-            (CONF_PREZZO_LUCE, ("prezzo_luce", "prezzo_kwh", "luce_eur_kwh")),
-            (CONF_PREZZO_GAS, ("prezzo_gas", "prezzo_smc", "gas_eur_smc")),
-            (CONF_QUOTA_LUCE, ("quota_luce", "quota_fissa_luce")),
-            (CONF_QUOTA_GAS, ("quota_gas", "quota_fissa_gas")),
-        ]:
-            for name in names:
-                if isinstance(attrs.get(name), (int, float)):
-                    out[key] = float(attrs[name])
-                    break
-        return out
+        if state is None or state.state in ("unknown", "unavailable", ""):
+            return None
+        unit = state.attributes.get("unit_of_measurement")
+        if unit is not None and unit not in units:
+            _LOGGER.warning(
+                "Sensore consumo %s: unità %s non attesa (%s), ignorato",
+                entity, unit, "/".join(sorted(units)),
+            )
+            return None
+        try:
+            value = float(state.state)
+        except (TypeError, ValueError):
+            return None
+        return value if value >= 0 else None
 
     def _confronto(self, pun_series, psv_series) -> dict:
-        cfg = {**self._billy_prices(), **self.config}
+        cfg = self.config
+        luce_info = compare.resolve_consumption(
+            entity_value=self._entity_consumption(
+                cfg.get(CONF_CONSUMO_LUCE_ENTITY), {"kWh"}
+            ),
+            entity_id=cfg.get(CONF_CONSUMO_LUCE_ENTITY),
+            manual=cfg.get(CONF_CONSUMO_LUCE),
+            unit="kWh",
+        )
+        gas_info = compare.resolve_consumption(
+            entity_value=self._entity_consumption(
+                cfg.get(CONF_CONSUMO_GAS_ENTITY), {"Smc", "m³", "m3"}
+            ),
+            entity_id=cfg.get(CONF_CONSUMO_GAS_ENTITY),
+            manual=cfg.get(CONF_CONSUMO_GAS),
+            unit="Smc",
+        )
         return {
             "luce": compare.compare_offer(
                 fixed_price=cfg.get(CONF_PREZZO_LUCE),
                 fixed_fee=cfg.get(CONF_QUOTA_LUCE),
                 indexed_fee=cfg.get(CONF_QUOTA_IND_LUCE),
-                spread=float(cfg.get(CONF_SPREAD_LUCE) or DEFAULT_SPREAD_LUCE),
-                consumption=float(
-                    cfg.get(CONF_CONSUMO_LUCE) or DEFAULT_CONSUMO_LUCE
-                ),
+                spread=cfg.get(CONF_SPREAD_LUCE),
+                consumption=luce_info["consumo_mese"],
                 series=pun_series, value_key="valore_kwh",
+                consumption_info=luce_info,
             ),
             "gas": compare.compare_offer(
                 fixed_price=cfg.get(CONF_PREZZO_GAS),
                 fixed_fee=cfg.get(CONF_QUOTA_GAS),
                 indexed_fee=cfg.get(CONF_QUOTA_IND_GAS),
-                spread=float(cfg.get(CONF_SPREAD_GAS) or DEFAULT_SPREAD_GAS),
-                consumption=float(
-                    cfg.get(CONF_CONSUMO_GAS) or DEFAULT_CONSUMO_GAS
-                ),
+                spread=cfg.get(CONF_SPREAD_GAS),
+                consumption=gas_info["consumo_mese"],
                 series=psv_series, value_key="valore_smc",
+                consumption_info=gas_info,
             ),
         }
 
+    def _scadenze(self, today: dt.date) -> dict:
+        anticipo = self.config.get(CONF_ANTICIPO_SCADENZA)
+        anticipo = (
+            DEFAULT_ANTICIPO_SCADENZA if anticipo is None else int(anticipo)
+        )
+        return {
+            "luce": compare.expiry_status(
+                self.config.get(CONF_SCADENZA_LUCE), today, anticipo
+            ),
+            "gas": compare.expiry_status(
+                self.config.get(CONF_SCADENZA_GAS), today, anticipo
+            ),
+        }
+
+    async def _send_notify(self, service, title, message) -> bool:
+        domain, _, name = str(service).partition(".")
+        if not domain or not name:
+            return False
+        await self.hass.services.async_call(
+            domain, name, {"title": title, "message": message},
+            blocking=False,
+        )
+        return True
+
     async def _notify_alerts(self, data: dict) -> None:
-        """Notifica una sola volta alla transizione verso 'conviene'."""
+        """Notifica una sola volta alla transizione verso 'conviene'
+        e una sola volta per scadenza/anticipo configurati.
+        Notify vuoto (default) = nessuna notifica."""
         service = self.config.get(CONF_NOTIFY)
         previous = self._cache.get("alert", {})
         current = {}
@@ -329,23 +404,43 @@ class IndiciCoordinator(DataUpdateCoordinator):
             confronto = (data.get("confronto") or {}).get(kind) or {}
             current[kind] = bool(confronto.get("conviene_valutare_cambio"))
             if service and current[kind] and not previous.get(kind):
-                domain, _, name = str(service).partition(".")
-                if domain and name:
-                    unit = "€/kWh" if kind == "luce" else "€/Smc"
-                    await self.hass.services.async_call(
-                        domain, name,
-                        {
-                            "title": "💡 Indici Energia: valutare cambio offerta",
-                            "message": (
-                                f"{kind.capitalize()}: indicizzato stimato "
-                                f"{confronto['prezzo_indicizzato']:.3f} {unit} "
-                                f"contro fisso {confronto['prezzo_fisso']:.3f} "
-                                f"{unit} (indice {confronto['mese_indice']})."
-                            ),
-                        },
-                        blocking=False,
-                    )
+                unit = "€/kWh" if kind == "luce" else "€/Smc"
+                await self._send_notify(
+                    service,
+                    "💡 Indici Energia: valutare cambio offerta",
+                    (
+                        f"{kind.capitalize()}: indicizzato stimato "
+                        f"{confronto['prezzo_indicizzato']:.3f} {unit} "
+                        f"contro fisso {confronto['prezzo_fisso']:.3f} "
+                        f"{unit} (indice {confronto['mese_indice']})."
+                    ),
+                )
         self._cache["alert"] = current
+        notified = self._cache.setdefault("scadenza_notificata", {})
+        for kind in ("luce", "gas"):
+            status = (data.get("scadenze") or {}).get(kind)
+            if not status or not status["promemoria_attivo"]:
+                notified.pop(kind, None)
+                continue
+            marker = [status["scadenza"], status["anticipo_giorni"]]
+            if not service or notified.get(kind) == marker:
+                continue
+            days = status["giorni_alla_scadenza"]
+            when = (
+                f"tra {days} giorni" if days > 0
+                else "oggi" if days == 0
+                else f"scaduta da {-days} giorni"
+            )
+            if await self._send_notify(
+                service,
+                f"📅 Indici Energia: scadenza tariffa {kind}",
+                (
+                    f"La tariffa fissa {kind} scade il "
+                    f"{status['scadenza']} ({when}). "
+                    "Valuta rinnovo o cambio offerta."
+                ),
+            ):
+                notified[kind] = marker
 
 
 class _PartialSourceError(Exception):

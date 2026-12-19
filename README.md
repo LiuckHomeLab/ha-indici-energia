@@ -36,16 +36,47 @@ confronto col tuo prezzo fisso.
 ## Confronto bolletta e alert cambio offerta
 
 Nelle opzioni puoi impostare prezzo fisso attuale luce/gas, quote
-fisse, consumi tipici e spread indicizzato tipico (default luce
-0,015 €/kWh, gas 0,045 €/Smc). La card e gli attributi `confronto`
-mostrano fisso vs indicizzato sull'ultimo mese chiuso, differenza
-unitaria e risparmio/costo stimato al mese. I binary sensor
-`binary_sensor.indici_energia_cambio_luce` / `_cambio_gas` si
-accendono quando indicizzato < fisso su un mese chiuso; con un
-servizio notify configurato arriva una sola notifica alla transizione.
-In alternativa/aggiunta, un sensore Billy opzionale può fornire gli
-attributi `prezzo_luce`/`prezzo_gas` (i valori manuali hanno priorità).
-Svuotare un campo opzionale lo cancella davvero.
+fisse e spread indicizzato. **Nessun default inventato**: se manca il
+prezzo fisso o lo spread, la sezione confronto è dichiarata
+**non disponibile** con il motivo (attributi `confronto.disponibile` /
+`confronto.motivo` e nota in card) e il binary sensor cambio resta
+unavailable. I binary sensor
+`binary_sensor.indici_energia_cambio_luce` / `_cambio_gas` si accendono
+quando indicizzato < fisso su un mese chiuso; con un servizio notify
+configurato (vuoto di default = nessuna notifica) arriva una sola
+notifica alla transizione. Svuotare un campo opzionale lo cancella
+davvero.
+
+### Consumi reali
+
+Il costo mensile fisso vs indicizzato usa, in ordine: il **sensore
+consumo mensile** configurato (kWh/mese per la luce, Smc/mese per il
+gas, es. un utility meter mensile), oppure il **valore mensile
+manuale** nelle opzioni. Il denominatore è sempre dichiarato
+(`consumo_fonte`, `denominatore_consumo`); se il sensore è illeggibile
+si ricade sul manuale dichiarandolo
+(`sensore_consumo_non_disponibile`). Senza consumo configurato si
+mostra solo la differenza unitaria. Oltre al mese, gli attributi
+danno la proiezione annua (`costo_annuo_*`, `risparmio_annuo_eur`):
+ultimo mese chiuso × 12, etichettata `base_annuo` — non tiene conto
+della stagionalità (specie gas invernale). Billy non espone il prezzo
+della materia prima e non viene usato come fonte prezzi.
+
+### Scadenza tariffa fissa
+
+Data di scadenza opzionale per luce e gas. Se configurata compaiono:
+
+- `sensor.indici_energia_scadenza_luce_giorni` /
+  `_scadenza_gas_giorni` — giorni alla scadenza (negativo = scaduta),
+  attributi `scadenza`, `anticipo_giorni`, `promemoria_attivo`,
+  `scaduta`;
+- `binary_sensor.indici_energia_scadenza_luce` / `_scadenza_gas` —
+  promemoria attivo dall'anticipo configurabile (default 30 giorni)
+  in poi, anche a scadenza superata finché la data non viene
+  aggiornata o cancellata.
+
+Senza data le entità non vengono create. Col servizio notify
+configurato arriva un solo promemoria per scadenza/anticipo.
 
 La chiusura PUN del mese in corso è stimata dai giorni già pubblicati
 (giorni restanti alla media degli ultimi 7) ed etichettata come stima.

@@ -1,5 +1,5 @@
 // Indici Energia card — custom:indici-energia-card
-const VERSION = "0.2.3";
+const VERSION = "0.3.0";
 const MESI = ["gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = (v, d = 3) => v == null || isNaN(v) ? "—" : Number(v).toFixed(d).replace(".", ",");
@@ -47,7 +47,16 @@ class IndiciEnergiaCard extends HTMLElement {
       ? `<div class="delta">chiusura mese stimata <b>${fmt(a.previsione_chiusura.valore_kwh_stimato)} €/kWh</b> (${a.previsione_chiusura.giorni_inclusi}/${a.previsione_chiusura.giorni_mese} giorni)</div>` : "";
     const cf = a.confronto;
     let confronto = "";
-    if (cf && cf.prezzo_fisso != null && cf.prezzo_indicizzato != null) {
+    if (cf && cf.disponibile === false) {
+      const motivi = {
+        prezzo_fisso_non_configurato: "prezzo fisso non configurato nelle opzioni",
+        spread_non_configurato: "spread indicizzato non configurato nelle opzioni",
+        indice_mese_chiuso_non_disponibile: "nessun mese chiuso dell'indice disponibile",
+      };
+      confronto = `
+      <div class="vshead">Confronto bolletta ${esc(title.split(" ")[1] || "")}</div>
+      <div class="vsverdict">Confronto non disponibile: ${esc(motivi[cf.motivo] || cf.motivo || "dati mancanti")}.</div>`;
+    } else if (cf && cf.prezzo_fisso != null && cf.prezzo_indicizzato != null) {
       const hasCost = cf.costo_mese_fisso_eur != null && cf.costo_mese_indicizzato_eur != null;
       const fixedWins = hasCost
         ? cf.costo_mese_fisso_eur <= cf.costo_mese_indicizzato_eur
@@ -67,7 +76,7 @@ class IndiciEnergiaCard extends HTMLElement {
           ${win ? `<span class="vsbadge">✓ CONVIENE</span>` : ""}
         </div>`;
       confronto = `
-      <div class="vshead">Confronto bolletta ${esc(title.split(" ")[1] || "")} <span>${esc(meseCf)}${cf.consumo_mese ? ` · consumo tipico ${fmt(cf.consumo_mese, 0)} ${esc(consUnit)}/mese` : ""}</span></div>
+      <div class="vshead">Confronto bolletta ${esc(title.split(" ")[1] || "")} <span>${esc(meseCf)}${cf.consumo_mese != null ? ` · consumo ${fmt(cf.consumo_mese, 0)} ${esc(consUnit)}/mese (${esc(cf.consumo_fonte === "manuale" ? "manuale" : "sensore reale")})` : " · consumo non configurato"}</span></div>
       <div class="vs">
         ${box(fixedWins, "La tua fissa", cf.prezzo_fisso,
           `${unit}${cf.quota_fissa ? ` + ${fmt(cf.quota_fissa, 2)} €/mese` : ""}`,
@@ -81,7 +90,7 @@ class IndiciEnergiaCard extends HTMLElement {
       <div class="vslegend"><span>Fissa</span><span>Indicizzata</span></div>` : ""}
       <div class="vsverdict">${saving != null
         ? `${fixedWins ? "Risparmi" : "Risparmieresti"} <b>${fmt(saving, 2)} €/mese</b> con ${fixedWins ? "la fissa" : "l'indicizzata"}. `
-        : ""}${fixedWins
+        : ""}${cf.risparmio_annuo_eur != null && saving != null ? `Proiezione annua (ultimo mese chiuso × 12): <b>${fmt(Math.abs(cf.risparmio_annuo_eur), 2)} €/anno</b>. ` : ""}${fixedWins
         ? `Il cambio conviene solo se il ${esc(indexName)} scende sotto <b>${fmt(threshold)} ${esc(unit)}</b>.`
         : `<b>Conviene valutare il cambio</b>: ${esc(indexName)} sotto la soglia di <b>${fmt(threshold)} ${esc(unit)}</b>.`}</div>`;
     }
