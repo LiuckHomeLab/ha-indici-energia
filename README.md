@@ -39,11 +39,23 @@ spread_luce: 0.02        # €/kWh sopra il PUN
 spread_gas: 0.06         # €/Smc sopra il PSV
 fornitore_luce: Octopus
 fornitore_gas: Duferco
+mostra_orario: true      # false nasconde la sezione orario/avvio
+# pun_orario_entity / costo_avvio_entity: entity_id alternativi
 ```
 
 Barre mensili gialle (PUN) e blu (PSV), mese in corso tratteggiato,
 fasce F1/F2/F3, media 12 mesi, min/max, chiusura PUN stimata e
 confronto col tuo prezzo fisso.
+
+Sotto il PUN mensile, la **sezione orario/avvio**: 24 barre del PUN
+di oggi (ore passate grigie, ora corrente arancio, future gialle),
+valore e fascia dell'ora corrente, min/max delle prossime ore e se
+domani è già pubblicato; sotto, il **box costo avvio** con costo
+ora, ora migliore e risparmio stimato per l'elettrodomestico
+configurato nelle opzioni (con tariffa fissa: «qualsiasi ora»,
+risparmio 0 dichiarato). Se i dati orari GME o la configurazione
+avvio mancano, la sezione dichiara il motivo invece di stimare
+valori.
 
 ## Confronto bolletta e alert cambio offerta
 

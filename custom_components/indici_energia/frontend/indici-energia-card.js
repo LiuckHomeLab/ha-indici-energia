@@ -1,21 +1,34 @@
 // Indici Energia card — custom:indici-energia-card
-const VERSION = "0.4.0";
+const VERSION = "0.5.0";
 const MESI = ["gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = (v, d = 3) => v == null || isNaN(v) ? "—" : Number(v).toFixed(d).replace(".", ",");
+const pad2 = n => String(n).padStart(2, "0");
+const hhmm = iso => iso ? String(iso).slice(11, 16) : "—";
+// "domani " / "gg/mm " se l'istante non è lo stesso giorno del riferimento.
+const giornoPrefisso = (iso, refIso) => {
+  if (!iso || !refIso) return "";
+  const d = String(iso).slice(0, 10), r = String(refIso).slice(0, 10);
+  if (d === r) return "";
+  const diff = (Date.parse(d) - Date.parse(r)) / 86400000;
+  return diff === 1 ? "domani " : `${d.slice(8, 10)}/${d.slice(5, 7)} `;
+};
 
 class IndiciEnergiaCard extends HTMLElement {
   setConfig(config) {
     this._config = {
       pun_entity: "sensor.indici_energia_pun_mensile",
       psv_entity: "sensor.indici_energia_psv_mensile",
+      pun_orario_entity: "sensor.indici_energia_pun_orario",
+      costo_avvio_entity: "sensor.indici_energia_costo_avvio_elettrodomestico",
+      mostra_orario: true,
       spread_luce: null, spread_gas: null,
       fornitore_luce: "Octopus", fornitore_gas: "Duferco",
       ...config,
     };
   }
   set hass(hass) { this._hass = hass; this._render(); }
-  getCardSize() { return 5; }
+  getCardSize() { return this._config && this._config.mostra_orario === false ? 5 : 8; }
   static getStubConfig() { return {}; }
 
   _section(title, st, key, unit, cls, partialLabel, indexName, consUnit) {
@@ -102,6 +115,143 @@ class IndiciEnergiaCard extends HTMLElement {
       <div class="bars">${bars}</div>${fasce}${prev2}${stats}${confronto}`;
   }
 
+  // Sezione PUN orario + costo avvio (render approvato 19/12/2026):
+  // barre di oggi (passate grigie, ora corrente arancio, future gialle),
+  // min/max delle prossime ore, stato pubblicazione di domani e box
+  // avvio ora vs ora migliore. Dati assenti = degrado dichiarato,
+  // mai valori stimati; con tariffa fissa il risparmio è 0 dichiarato.
+  _orarioSection() {
+    const c = this._config;
+    const st = this._hass.states[c.pun_orario_entity];
+    const a = (st && st.attributes) || {};
+    const serie = Array.isArray(a.serie_oraria) ? a.serie_oraria : [];
+    const oggi = a.ora_inizio ? String(a.ora_inizio).slice(0, 10) : null;
+    const ore = serie.filter(s => s && s.valore_kwh != null &&
+      (!oggi || s.giorno === oggi)).sort((x, y) => x.ora - y.ora);
+    const curVal = st ? parseFloat(st.state) : NaN;
+    let html;
+    if (!st || isNaN(curVal) || !ore.length) {
+      html = `<div class="row"><span class="name">PUN orario</span>
+        <span class="sub">dati orari non disponibili</span></div>
+        <div class="delta">Prezzi orari GME non disponibili al momento` +
+        `${a.errore_aggiornamento ? ` (${esc(a.errore_aggiornamento)})` : ""}` +
+        `: nessun valore stimato, l'andamento mensile resta valido.</div>`;
+    } else {
+      const curOra = a.ora_inizio
+        ? parseInt(String(a.ora_inizio).slice(11, 13), 10)
+        : new Date().getHours();
+      const max = Math.max(...ore.map(s => s.valore_kwh), 0.0001);
+      const byOra = {};
+      ore.forEach(s => { byOra[s.ora] = s; });
+      let bars = "";
+      for (let h = 0; h < 24; h++) {
+        const slot = byOra[h];
+        const cls = !slot ? "missing"
+          : h < curOra ? "past" : h === curOra ? "cur" : "future";
+        const height = slot
+          ? Math.max(4, Math.round((slot.valore_kwh / max) * 100)) : 4;
+        const label = h % 3 === 0 || h === 23 ? pad2(h) : "";
+        bars += `<div class="b" title="${slot
+          ? `${pad2(h)}:00 · ${fmt(slot.valore_kwh)} €/kWh${slot.fascia ? ` · ${esc(slot.fascia)}` : ""}`
+          : `${pad2(h)}:00 · prezzo non pubblicato`}">
+          <div class="hbar ${cls}" style="height:${height}%"></div>
+          <label>${label}</label></div>`;
+      }
+      const prossime = ore.filter(s => s.ora >= curOra);
+      const min = a.minimo_prossime_ore ||
+        (prossime.length ? prossime.reduce((m, s) =>
+          s.valore_kwh < m.valore_kwh ? s : m) : null);
+      const maxSlot = a.massimo_prossime_ore ||
+        (prossime.length ? prossime.reduce((m, s) =>
+          s.valore_kwh > m.valore_kwh ? s : m) : null);
+      const minMax = min && maxSlot
+        ? `<span>min ${pad2(min.ora)}:00 · ${fmt(min.valore_kwh)} €/kWh</span>` +
+          `<span>max ${pad2(maxSlot.ora)}:00 · ${fmt(maxSlot.valore_kwh)} €/kWh</span>`
+        : "";
+      html = `<div class="row"><span class="name">PUN orario</span>
+        <span><span class="val">${fmt(curVal)}</span>
+        <span class="unit">€/kWh · ora ${pad2(curOra)}${a.fascia ? ` · ${esc(a.fascia)}` : ""}</span></span></div>
+        <div class="hbars">${bars}</div>
+        <div class="hmeta">${minMax}<span>domani: ${a.domani_disponibile
+          ? "disponibile" : "non ancora pubblicato"}</span></div>`;
+    }
+    return html + this._avvioBox();
+  }
+
+  _avvioBox() {
+    const st = this._hass.states[this._config.costo_avvio_entity];
+    const a = (st && st.attributes) || {};
+    const titoloBase = "Costo avvio elettrodomestico";
+    if (!st)
+      return `<div class="avvio"><div class="avviotitle">${titoloBase}</div>
+        <div class="avvionote">Sensore costo avvio non trovato
+        (${esc(this._config.costo_avvio_entity)}): controlla l'entity_id
+        in configurazione card o aggiorna l'integrazione.</div></div>`;
+    const parti = [];
+    if (a.potenza_w != null) parti.push(`${fmt(a.potenza_w, 0)} W`);
+    if (a.durata_minuti != null) parti.push(`${fmt(a.durata_minuti, 0)} min`);
+    if (a.tariffa === "indicizzata")
+      parti.push(`indicizzata${a.spread_kwh != null
+        ? ` (spread ${fmt(a.spread_kwh)})` : ""}`);
+    else if (a.tariffa === "fissa")
+      parti.push(`fissa${a.prezzo_fisso_kwh != null
+        ? ` (${fmt(a.prezzo_fisso_kwh)} €/kWh)` : ""}`);
+    const titolo = parti.length ? `${titoloBase} · ${parti.join(" · ")}` : titoloBase;
+    if (a.disponibile !== true || a.costo_ora_eur == null) {
+      const motivi = {
+        potenza_o_durata_non_configurata:
+          "configura potenza media (W) e durata ciclo (minuti) nelle opzioni dell'integrazione",
+        tipo_tariffa_non_configurato:
+          "scegli il tipo di tariffa luce (fissa o indicizzata) nelle opzioni dell'integrazione",
+        tipo_tariffa_non_valido:
+          "tipo di tariffa luce non valido nelle opzioni dell'integrazione",
+        spread_non_configurato:
+          "spread indicizzato non configurato nelle opzioni dell'integrazione",
+        prezzo_fisso_non_configurato:
+          "prezzo fisso luce non configurato nelle opzioni dell'integrazione",
+        dati_orari_non_disponibili:
+          "prezzi orari GME non ancora disponibili",
+        dati_orari_mancanti:
+          "prezzi orari pubblicati insufficienti a coprire l'intero ciclo",
+      };
+      const finoA = a.dati_fino_a
+        ? ` Prezzi pubblicati fino alle ${hhmm(a.dati_fino_a)}.` : "";
+      return `<div class="avvio"><div class="avviotitle">${esc(titolo)}</div>
+        <div class="avvionote">Costo avvio non disponibile:
+        ${esc(motivi[a.motivo] || a.motivo || "dati mancanti")}.${finoA}</div></div>`;
+    }
+    const fissa = a.tariffa === "fissa";
+    const oraOra = Array.isArray(a.confronto) && a.confronto.length
+      ? a.confronto[0].inizio : null;
+    const risparmio = a.risparmio_eur != null ? Number(a.risparmio_eur) : 0;
+    const migliore = fissa ? "qualsiasi ora"
+      : `${giornoPrefisso(a.ora_migliore, oraOra)}${hhmm(a.ora_migliore)}`;
+    const col = (label, value, cls) => `
+      <div><div class="avviolab">${esc(label)}</div>
+      <div class="avvioval${cls ? ` ${cls}` : ""}">${value}</div></div>`;
+    let nota;
+    if (fissa) {
+      nota = a.messaggio ||
+        "Tariffa fissa: nessuna differenza di costo tra avviare ora o nelle ore successive.";
+    } else {
+      nota = "Solo materia prima (PUN + spread); oneri, imposte e quota fissa esclusi.";
+      if (risparmio <= 0 && a.messaggio) nota += ` ${a.messaggio}`;
+      if (a.dati_fino_a)
+        nota += ` Prezzi pubblicati fino a ${giornoPrefisso(a.dati_fino_a, oraOra)}${hhmm(a.dati_fino_a)}.`;
+    }
+    return `<div class="avvio">
+      <div class="avviotitle">${esc(titolo)}</div>
+      <div class="avviogrid">
+        ${col(`Ora (${hhmm(oraOra)})`, `${fmt(a.costo_ora_eur, 2)} €`)}
+        ${col(`Ora migliore ${migliore}`, `${fmt(a.costo_migliore_eur, 2)} €`,
+          risparmio > 0 ? "good" : "")}
+        ${col("Risparmio stimato", `${fmt(risparmio, 2)} €`,
+          risparmio > 0 ? "good" : "")}
+      </div>
+      <div class="avvionote">${esc(nota)}</div>
+    </div>`;
+  }
+
   _render() {
     if (!this._hass || !this._config) return;
     const c = this._config;
@@ -158,17 +308,35 @@ class IndiciEnergiaCard extends HTMLElement {
       .vslegend{display:flex;justify-content:space-between;font-size:11px;color:var(--secondary-text-color);margin-top:4px}
       .vsverdict{margin-top:12px;background:var(--secondary-background-color);border-radius:16px;padding:12px 14px;font-size:14px;line-height:1.45}
       .vsverdict b{color:#34c759}
+      .hbars{display:flex;align-items:flex-end;gap:3px;height:88px;margin-top:10px;
+        border-bottom:1px solid var(--divider-color)}
+      .hbar{width:100%;border-radius:4px 4px 0 0;background:#ffd60a}
+      .hbar.past{background:#636366}
+      .hbar.cur{background:#ff9f0a}
+      .hbar.missing{background:var(--divider-color);opacity:.4}
+      .hmeta{display:flex;flex-wrap:wrap;gap:6px 16px;color:#ff9f0a;
+        font-size:13px;margin-top:8px}
+      .avvio{background:var(--secondary-background-color);border-radius:16px;
+        padding:14px;margin-top:14px}
+      .avviotitle{font-weight:700;font-size:14px}
+      .avviogrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:10px}
+      .avviolab{color:var(--secondary-text-color);font-size:12px;min-height:28px}
+      .avvioval{font-size:24px;font-weight:800}
+      .avvioval.good{color:#30d158}
+      .avvionote{color:var(--secondary-text-color);font-size:12.5px;
+        line-height:1.45;margin-top:10px}
       .note{margin-top:16px;background:var(--secondary-background-color);border-radius:12px;padding:12px;font-size:13px;line-height:1.45}
       .src{color:var(--secondary-text-color);font-size:11px;margin-top:12px;line-height:1.4}
     </style>
     <div class="ie-card">
       <h1>⚡ Indici energia</h1>
-      <div class="sub">Andamento mensile</div>
+      <div class="sub">Andamento mensile${c.mostra_orario === false ? "" : " · PUN orario e costo avvio"}</div>
       ${this._section("PUN luce", pun, "valore_kwh", "€/kWh", "", "parziale", "PUN", "kWh")}
+      ${c.mostra_orario === false ? "" : this._orarioSection()}
       ${this._section("PSV gas", psv, "valore_smc", "€/Smc", "psv",
         psv && psv.attributes.stima ? "stima" : "parziale", "PSV", "Smc")}
       <div class="note">${note}</div>
-      <div class="src">* Mese in corso, barra tratteggiata. PUN: GME. PSV mesi chiusi: ARERA (CMEM,m); mese corrente stimato ed etichettato.</div>
+      <div class="src">* Mese in corso, barra tratteggiata. PUN mensile e orario: GME (domani dopo la pubblicazione del pomeriggio). PSV mesi chiusi: ARERA (CMEM,m); mese corrente stimato ed etichettato.</div>
     </div>`;
   }
 }
@@ -178,7 +346,7 @@ window.customCards = window.customCards || [];
 window.customCards.push({
   type: "indici-energia-card",
   name: "Indici Energia",
-  description: "Andamento mensile PUN e PSV con confronto spread bollette",
+  description: "PUN/PSV mensili, PUN orario e costo avvio elettrodomestico",
   preview: false,
 });
 console.info(`Indici Energia card ${VERSION}`);
