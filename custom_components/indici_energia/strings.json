@@ -13,6 +13,9 @@
           "consumo_luce_entity": "Real monthly electricity use sensor (kWh/month, optional)",
           "consumo_luce_kwh": "Manual monthly electricity use (kWh/month, empty = none)",
           "spread_luce": "Indexed electricity spread (€/kWh, empty = comparison unavailable)",
+          "tipo_tariffa_luce": "Current electricity tariff type for appliance start cost (empty = deduce only if unambiguous)",
+          "potenza_avvio_w": "Appliance average power (W, empty = start cost unavailable)",
+          "durata_avvio_minuti": "Appliance cycle duration (minutes, empty = start cost unavailable)",
           "prezzo_gas": "Current fixed gas price (€/Smc, empty = comparison unavailable)",
           "quota_gas": "Gas fixed fee (€/month)",
           "quota_indicizzata_gas": "Indexed offer gas fee (€/month, empty = same)",
@@ -21,6 +24,7 @@
           "consumo_gas_smc": "Manual monthly gas use (Smc/month, empty = none)",
           "spread_gas": "Indexed gas spread (€/Smc, empty = comparison unavailable)",
           "notify_service": "Alert/expiry notify service (e.g. notify.family, empty = none)",
+          "ore_confronto_avvio": "Appliance start comparison horizon (hours)",
           "anticipo_scadenza_giorni": "Expiry reminder advance (days)"
         }
       }
@@ -42,6 +46,9 @@
           "consumo_luce_entity": "Real monthly electricity use sensor (kWh/month, optional)",
           "consumo_luce_kwh": "Manual monthly electricity use (kWh/month, empty = none)",
           "spread_luce": "Indexed electricity spread (€/kWh, empty = comparison unavailable)",
+          "tipo_tariffa_luce": "Current electricity tariff type for appliance start cost (empty = deduce only if unambiguous)",
+          "potenza_avvio_w": "Appliance average power (W, empty = start cost unavailable)",
+          "durata_avvio_minuti": "Appliance cycle duration (minutes, empty = start cost unavailable)",
           "prezzo_gas": "Current fixed gas price (€/Smc, empty = comparison unavailable)",
           "quota_gas": "Gas fixed fee (€/month)",
           "quota_indicizzata_gas": "Indexed offer gas fee (€/month, empty = same)",
@@ -50,6 +57,7 @@
           "consumo_gas_smc": "Manual monthly gas use (Smc/month, empty = none)",
           "spread_gas": "Indexed gas spread (€/Smc, empty = comparison unavailable)",
           "notify_service": "Alert/expiry notify service (e.g. notify.family, empty = none)",
+          "ore_confronto_avvio": "Appliance start comparison horizon (hours)",
           "anticipo_scadenza_giorni": "Expiry reminder advance (days)"
         }
       }
@@ -59,6 +67,38 @@
     "fonte_non_leggibile": {
       "title": "Indici Energia: fonte PUN/PSV non leggibile",
       "description": "Lo scarico da GME/ARERA è fallito o il formato è cambiato. I sensori mostrano gli ultimi dati in cache; se persiste, il parser va aggiornato."
+    }
+  },
+  "services": {
+    "costo_avvio": {
+      "name": "Appliance start cost",
+      "description": "Cost of starting an appliance now vs in the next hours (raw material only). Parameters override the options; with a fixed tariff the saving is zero.",
+      "fields": {
+        "potenza_w": {
+          "name": "Power",
+          "description": "Average cycle power in W (empty = option value)"
+        },
+        "durata_minuti": {
+          "name": "Duration",
+          "description": "Cycle duration in minutes (empty = option value)"
+        },
+        "ore_confronto": {
+          "name": "Comparison hours",
+          "description": "How many hours ahead to compare starts (1-48)"
+        },
+        "tipo_tariffa": {
+          "name": "Tariff type",
+          "description": "fissa or indicizzata (empty = option value)"
+        },
+        "prezzo_luce": {
+          "name": "Fixed price",
+          "description": "Fixed electricity price in €/kWh (empty = option value)"
+        },
+        "spread_luce": {
+          "name": "Spread",
+          "description": "Indexed spread over PUN in €/kWh (empty = option value)"
+        }
+      }
     }
   }
 }

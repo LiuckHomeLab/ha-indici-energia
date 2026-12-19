@@ -13,6 +13,9 @@
           "consumo_luce_entity": "Sensore consumo luce mensile reale (kWh/mese, opzionale)",
           "consumo_luce_kwh": "Consumo luce mensile manuale (kWh/mese, vuoto = nessuno)",
           "spread_luce": "Spread indicizzato luce (€/kWh, vuoto = confronto non disponibile)",
+          "tipo_tariffa_luce": "Tipo tariffa luce attuale per il costo avvio (vuoto = dedotto solo se inequivocabile)",
+          "potenza_avvio_w": "Potenza media elettrodomestico (W, vuoto = costo avvio non disponibile)",
+          "durata_avvio_minuti": "Durata ciclo elettrodomestico (minuti, vuoto = costo avvio non disponibile)",
           "prezzo_gas": "Prezzo gas fisso attuale (€/Smc, vuoto = confronto gas non disponibile)",
           "quota_gas": "Quota fissa gas (€/mese)",
           "quota_indicizzata_gas": "Quota fissa offerta indicizzata gas (€/mese, vuoto = uguale)",
@@ -21,6 +24,7 @@
           "consumo_gas_smc": "Consumo gas mensile manuale (Smc/mese, vuoto = nessuno)",
           "spread_gas": "Spread indicizzato gas (€/Smc, vuoto = confronto non disponibile)",
           "notify_service": "Servizio notifica alert/scadenze (es. notify.famiglia, vuoto = nessuna)",
+          "ore_confronto_avvio": "Orizzonte confronto avvio elettrodomestico (ore)",
           "anticipo_scadenza_giorni": "Anticipo promemoria scadenza (giorni)"
         }
       }
@@ -42,6 +46,9 @@
           "consumo_luce_entity": "Sensore consumo luce mensile reale (kWh/mese, opzionale)",
           "consumo_luce_kwh": "Consumo luce mensile manuale (kWh/mese, vuoto = nessuno)",
           "spread_luce": "Spread indicizzato luce (€/kWh, vuoto = confronto non disponibile)",
+          "tipo_tariffa_luce": "Tipo tariffa luce attuale per il costo avvio (vuoto = dedotto solo se inequivocabile)",
+          "potenza_avvio_w": "Potenza media elettrodomestico (W, vuoto = costo avvio non disponibile)",
+          "durata_avvio_minuti": "Durata ciclo elettrodomestico (minuti, vuoto = costo avvio non disponibile)",
           "prezzo_gas": "Prezzo gas fisso attuale (€/Smc, vuoto = confronto gas non disponibile)",
           "quota_gas": "Quota fissa gas (€/mese)",
           "quota_indicizzata_gas": "Quota fissa offerta indicizzata gas (€/mese, vuoto = uguale)",
@@ -50,6 +57,7 @@
           "consumo_gas_smc": "Consumo gas mensile manuale (Smc/mese, vuoto = nessuno)",
           "spread_gas": "Spread indicizzato gas (€/Smc, vuoto = confronto non disponibile)",
           "notify_service": "Servizio notifica alert/scadenze (es. notify.famiglia, vuoto = nessuna)",
+          "ore_confronto_avvio": "Orizzonte confronto avvio elettrodomestico (ore)",
           "anticipo_scadenza_giorni": "Anticipo promemoria scadenza (giorni)"
         }
       }
@@ -59,6 +67,38 @@
     "fonte_non_leggibile": {
       "title": "Indici Energia: fonte PUN/PSV non leggibile",
       "description": "Lo scarico da GME/ARERA è fallito o il formato è cambiato. I sensori mostrano gli ultimi dati in cache; se persiste, il parser va aggiornato."
+    }
+  },
+  "services": {
+    "costo_avvio": {
+      "name": "Costo avvio elettrodomestico",
+      "description": "Costo di avvio ora rispetto alle ore successive (solo materia prima). I parametri vincono sulle opzioni; con tariffa fissa il risparmio è zero.",
+      "fields": {
+        "potenza_w": {
+          "name": "Potenza",
+          "description": "Potenza media del ciclo in W (vuoto = valore nelle opzioni)"
+        },
+        "durata_minuti": {
+          "name": "Durata",
+          "description": "Durata del ciclo in minuti (vuoto = valore nelle opzioni)"
+        },
+        "ore_confronto": {
+          "name": "Ore di confronto",
+          "description": "Quante ore avanti confrontare gli avvii (1-48)"
+        },
+        "tipo_tariffa": {
+          "name": "Tipo tariffa",
+          "description": "fissa o indicizzata (vuoto = valore nelle opzioni)"
+        },
+        "prezzo_luce": {
+          "name": "Prezzo fisso",
+          "description": "Prezzo luce fisso in €/kWh (vuoto = valore nelle opzioni)"
+        },
+        "spread_luce": {
+          "name": "Spread",
+          "description": "Spread indicizzato sopra il PUN in €/kWh (vuoto = valore nelle opzioni)"
+        }
+      }
     }
   }
 }

@@ -1,0 +1,48 @@
+costo_avvio:
+  fields:
+    potenza_w:
+      selector:
+        number:
+          min: 1
+          max: 20000
+          step: any
+          unit_of_measurement: W
+          mode: box
+    durata_minuti:
+      selector:
+        number:
+          min: 1
+          max: 1440
+          step: any
+          unit_of_measurement: minuti
+          mode: box
+    ore_confronto:
+      selector:
+        number:
+          min: 1
+          max: 48
+          step: 1
+          unit_of_measurement: ore
+          mode: box
+    tipo_tariffa:
+      selector:
+        select:
+          options:
+            - fissa
+            - indicizzata
+    prezzo_luce:
+      selector:
+        number:
+          min: 0
+          max: 2
+          step: any
+          unit_of_measurement: €/kWh
+          mode: box
+    spread_luce:
+      selector:
+        number:
+          min: 0
+          max: 1
+          step: any
+          unit_of_measurement: €/kWh
+          mode: box

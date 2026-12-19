@@ -1,18 +1,16 @@
-"""Sensori PUN mensile e PSV mensile."""
+"""Sensori PUN/PSV mensili, PUN orario e costo avvio elettrodomestico."""
 
 from __future__ import annotations
 
 import datetime as dt
 
-from homeassistant.components.sensor import (
-    SensorDeviceClass,
-    SensorEntity,
-    SensorStateClass,
-)
+from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_time_change
+from homeassistant.util import dt as dt_util
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import compare, sources
@@ -31,7 +29,12 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     coordinator: IndiciCoordinator = hass.data[DOMAIN][entry.entry_id]
-    entities = [PunSensor(coordinator), PsvSensor(coordinator)]
+    entities = [
+        PunSensor(coordinator),
+        PsvSensor(coordinator),
+        PunOrarioSensor(coordinator),
+        CostoAvvioSensor(coordinator),
+    ]
     # Scadenza non configurata = entità assente (niente valori inventati);
     # salvare le opzioni ricarica l'integrazione e le crea/rimuove.
     for kind, key in (("luce", CONF_SCADENZA_LUCE),
@@ -73,9 +76,27 @@ class _Base(CoordinatorEntity, SensorEntity):
         return bool(self._series)
 
 
+class _HourlyTick:
+    """Riscrive lo stato a ogni cambio ora (valore dipende dall'ora)."""
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()  # type: ignore[misc]
+        self.async_on_remove(  # type: ignore[attr-defined]
+            async_track_time_change(
+                self.hass, self._hour_changed,  # type: ignore[attr-defined]
+                minute=0, second=5,
+            )
+        )
+
+    def _hour_changed(self, _now) -> None:
+        self.async_write_ha_state()  # type: ignore[attr-defined]
+
+
 class PunSensor(_Base):
     _key = "pun"
-    _attr_device_class = SensorDeviceClass.MONETARY
+    # Niente device_class monetary: è per saldi in valuta, e con
+    # state_class measurement HA segnala la combinazione non valida.
+    # EUR/kWh è un prezzo unitario: solo unit + measurement.
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = "EUR/kWh"
 
@@ -113,7 +134,6 @@ class PunSensor(_Base):
 
 class PsvSensor(_Base):
     _key = "psv"
-    _attr_device_class = SensorDeviceClass.MONETARY
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = "EUR/Smc"
 
@@ -189,3 +209,120 @@ class ScadenzaSensor(_Base):
     @property
     def extra_state_attributes(self) -> dict:
         return dict(self._status or {})
+
+
+class PunOrarioSensor(_HourlyTick, _Base):
+    """PUN dell'ora corrente (€/kWh) dagli XML orari GME MGP.
+
+    Domani compare in `serie_oraria` solo dopo la pubblicazione GME
+    del pomeriggio; prima `domani_disponibile` è false e nessun
+    valore viene stimato.
+    """
+
+    _key = "pun"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = "EUR/kWh"
+    _attr_suggested_display_precision = 4
+
+    def __init__(self, coordinator: IndiciCoordinator) -> None:
+        super().__init__(coordinator, "pun_orario", "PUN orario",
+                         "pun_orario", "mdi:clock-outline")
+
+    @property
+    def _hourly(self) -> list[dict]:
+        return (self.coordinator.data or {}).get("pun_orario") or []
+
+    @property
+    def _current(self) -> dict | None:
+        now = dt_util.now().replace(
+            minute=0, second=0, microsecond=0, tzinfo=None
+        )
+        return next(
+            (i for i in self._hourly if i.get("inizio") == now.isoformat()),
+            None,
+        )
+
+    @property
+    def available(self) -> bool:
+        return self._current is not None
+
+    @property
+    def native_value(self) -> float | None:
+        current = self._current
+        return current["valore_kwh"] if current else None
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        hourly = self._hourly
+        current = self._current
+        today = dt_util.now().date()
+        tomorrow = (today + dt.timedelta(days=1)).isoformat()
+        upcoming = [
+            i for i in hourly
+            if current and i["inizio"] >= current["inizio"]
+        ]
+        return {
+            "ora_inizio": current["inizio"] if current else None,
+            "fascia": current["fascia"] if current else None,
+            "serie_oraria": hourly,
+            "domani_disponibile": any(
+                i.get("giorno") == tomorrow for i in hourly
+            ),
+            "dati_fino_a": (
+                (
+                    dt.datetime.fromisoformat(hourly[-1]["inizio"])
+                    + dt.timedelta(hours=1)
+                ).isoformat() if hourly else None
+            ),
+            "minimo_prossime_ore": (
+                min(upcoming, key=lambda i: i["valore_kwh"])
+                if upcoming else None
+            ),
+            "massimo_prossime_ore": (
+                max(upcoming, key=lambda i: i["valore_kwh"])
+                if upcoming else None
+            ),
+            "fonte": "GME (MGP, prezzi orari pubblicati)",
+            "aggiornato": (self.coordinator.data or {}).get("aggiornato"),
+            "errore_aggiornamento": self._errore,
+        }
+
+
+class CostoAvvioSensor(_HourlyTick, _Base):
+    """Costo materia prima per avviare ora l'elettrodomestico (€).
+
+    Potenza/durata/tariffa dalle opzioni; attributi con confronto
+    ora vs ore successive e risparmio stimato. Senza configurazione
+    o senza prezzi orari pubblicati resta unavailable con `motivo`.
+    Con tariffa fissa il risparmio è 0 dichiarato.
+    """
+
+    _key = "pun"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = "EUR"
+    _attr_suggested_display_precision = 3
+
+    def __init__(self, coordinator: IndiciCoordinator) -> None:
+        super().__init__(
+            coordinator, "costo_avvio", "Costo avvio elettrodomestico",
+            "costo_avvio_elettrodomestico", "mdi:washing-machine",
+        )
+
+    @property
+    def _result(self) -> dict:
+        return self.coordinator.costo_avvio()
+
+    @property
+    def available(self) -> bool:
+        return bool(self._result.get("disponibile"))
+
+    @property
+    def native_value(self) -> float | None:
+        result = self._result
+        return result.get("costo_ora_eur") if result.get(
+            "disponibile"
+        ) else None
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return dict(self._result)

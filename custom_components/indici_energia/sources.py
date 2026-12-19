@@ -220,3 +220,50 @@ def variations(series: list[dict], value_key: str) -> dict:
             pct(last[value_key], year_ago[value_key]) if year_ago else None
         ),
     }
+
+
+def hourly_series(
+    rows: list[tuple[dt.date, int, float]],
+    start_day: dt.date,
+    end_day: dt.date,
+) -> list[dict]:
+    """Serie oraria PUN dai medesimi XML GME della media mensile.
+
+    Solo i giorni in [start_day, end_day]: oggi e domani (domani è
+    presente solo dopo la pubblicazione GME del pomeriggio; prima lo
+    ZIP semplicemente non lo contiene e non viene inventato nulla).
+    `inizio` è l'ora locale ingenua di inizio slot (Ora GME 1-24).
+    """
+    by_start: dict[str, dict] = {}
+    for day, hour, value in rows:
+        if not (start_day <= day <= end_day) or not (0 <= hour <= 23):
+            continue
+        start = dt.datetime.combine(day, dt.time(hour=hour))
+        by_start[start.isoformat()] = {
+            "inizio": start.isoformat(),
+            "giorno": day.isoformat(),
+            "ora": hour,
+            "fascia": fascia(day, hour),
+            "valore_kwh": round(value / 1000, 6),
+            "valore_mwh": round(value, 4),
+        }
+    return [by_start[k] for k in sorted(by_start)]
+
+
+def merge_hourly(existing: list[dict], fresh: list[dict],
+                 today: dt.date) -> list[dict]:
+    """Unisce la serie oraria in cache con quella fresca.
+
+    I valori freschi vincono sullo stesso slot; gli slot prima di
+    oggi sono potati (la cache oraria resta oggi+domani, ~48 punti).
+    """
+    floor = dt.datetime.combine(today, dt.time.min).isoformat()
+    merged = {
+        item["inizio"]: item
+        for item in (existing or [])
+        if isinstance(item, dict) and item.get("inizio", "") >= floor
+    }
+    for item in fresh or []:
+        if item.get("inizio", "") >= floor:
+            merged[item["inizio"]] = item
+    return [merged[k] for k in sorted(merged)]

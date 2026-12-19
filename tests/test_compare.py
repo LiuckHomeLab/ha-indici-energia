@@ -124,6 +124,7 @@ def test_clear_all_optional_keys():
         "spread_luce", "prezzo_gas", "quota_gas", "quota_indicizzata_gas",
         "scadenza_tariffa_gas", "consumo_gas_entity", "consumo_gas_smc",
         "spread_gas", "billy_entity", "notify_service",
+        "tipo_tariffa_luce", "potenza_avvio_w", "durata_avvio_minuti",
     ]
     data = {k: "x" for k in optional} | {"months": 24}
     eff = compare.merge_config(data, {k: None for k in optional})

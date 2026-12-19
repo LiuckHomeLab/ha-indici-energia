@@ -18,7 +18,10 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_change,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -32,8 +35,11 @@ from .const import (
     CONF_CONSUMO_GAS_ENTITY,
     CONF_CONSUMO_LUCE,
     CONF_CONSUMO_LUCE_ENTITY,
+    CONF_DURATA_AVVIO,
     CONF_MONTHS,
     CONF_NOTIFY,
+    CONF_ORE_CONFRONTO_AVVIO,
+    CONF_POTENZA_AVVIO,
     CONF_PREZZO_GAS,
     CONF_PREZZO_LUCE,
     CONF_QUOTA_GAS,
@@ -44,7 +50,9 @@ from .const import (
     CONF_SCADENZA_LUCE,
     CONF_SPREAD_GAS,
     CONF_SPREAD_LUCE,
+    CONF_TIPO_TARIFFA_LUCE,
     DEFAULT_ANTICIPO_SCADENZA,
+    DEFAULT_ORE_CONFRONTO_AVVIO,
     DEFAULT_MONTHS,
     DOMAIN,
     GME_HEADERS,
@@ -86,8 +94,15 @@ def _chunks(months: list[dt.date], size: int) -> list[list[dt.date]]:
     return result
 
 
-def _parse_pun_chunk(payload: bytes, today: dt.date) -> dict:
-    return sources.aggregate_pun(sources.parse_gme_zip(payload), today)
+def _parse_pun_chunk(payload: bytes, today: dt.date) -> tuple[dict, list]:
+    """Medie mensili + serie oraria oggi/domani dallo stesso ZIP GME."""
+    rows = sources.parse_gme_zip(payload)
+    return (
+        sources.aggregate_pun(rows, today),
+        sources.hourly_series(
+            rows, today, today + dt.timedelta(days=1)
+        ),
+    )
 
 
 class IndiciCoordinator(DataUpdateCoordinator):
@@ -118,6 +133,18 @@ class IndiciCoordinator(DataUpdateCoordinator):
                     hass, entities, self._consumption_changed
                 )
             )
+        # Dopo le 15 GME ha pubblicato i prezzi orari di domani:
+        # un refresh mirato li porta in cache senza scarichi extra
+        # durante il giorno (vedi il gate in _async_update_data).
+        entry.async_on_unload(
+            async_track_time_change(
+                hass, self._refresh_after_gme,
+                hour=15, minute=5, second=0,
+            )
+        )
+
+    def _refresh_after_gme(self, _now) -> None:
+        self.hass.async_create_task(self.async_request_refresh())
 
     def _consumption_changed(self, _event) -> None:
         now = time.monotonic()
@@ -129,6 +156,7 @@ class IndiciCoordinator(DataUpdateCoordinator):
             data.get("pun") or [], data.get("psv") or []
         )
         data["scadenze"] = self._scadenze(dt_util.now().date())
+        data["avvio"] = self.costo_avvio()
         self.async_set_updated_data(data)
         self.hass.async_create_task(self._notify_alerts(data))
 
@@ -176,7 +204,7 @@ class IndiciCoordinator(DataUpdateCoordinator):
                 payload = await self._fetch(
                     GME_URL, params=params, headers=GME_HEADERS
                 )
-                fresh = await self.hass.async_add_executor_job(
+                fresh, fresh_hourly = await self.hass.async_add_executor_job(
                     _parse_pun_chunk, payload, today
                 )
             except Exception as err:  # noqa: BLE001 - blocco saltato, cache ok
@@ -187,6 +215,11 @@ class IndiciCoordinator(DataUpdateCoordinator):
                     _month_key(chunk[0]), _month_key(chunk[-1]), detail,
                 )
                 continue
+            if fresh_hourly:
+                self._cache["pun_orario"] = sources.merge_hourly(
+                    self._cache.get("pun_orario") or [],
+                    fresh_hourly, today,
+                )
             cached.update(fresh)
             cached = {k: v for k, v in cached.items() if k >= floor_key}
             # Salva dopo ogni blocco: se il prossimo fallisce o HA si
@@ -233,24 +266,43 @@ class IndiciCoordinator(DataUpdateCoordinator):
         if not self._loaded:
             self._cache = await self._store.async_load() or {}
             self._loaded = True
-        today = dt_util.now().date()
+        now = dt_util.now()
+        today = now.date()
         last = self.data or self._cache.get("last") or {}
-        # Un solo scarico al giorno (dopo le 15 gli esiti GME sono pronti),
-        # ma solo se l'ultimo è riuscito per entrambe le fonti: un primo
-        # scarico fallito o parziale si riprova al giro successivo.
+        # Scarichi contenuti: uno al mattino e, se manca ancora, uno
+        # dopo le 15 quando GME ha pubblicato i prezzi orari di
+        # domani (refresh mirato alle 15:05). Senza slot orari di oggi
+        # in cache (es. primo avvio dopo l'aggiornamento) si scarica
+        # subito. Se l'ultimo scarico è
+        # fallito/parziale si riprova al giro successivo.
+        hourly = sources.merge_hourly(
+            last.get("pun_orario")
+            or self._cache.get("pun_orario") or [],
+            [], today,
+        )
+        tomorrow = (today + dt.timedelta(days=1)).isoformat()
+        has_tomorrow = any(
+            item.get("giorno") == tomorrow for item in hourly
+        )
+        has_today = any(
+            item.get("giorno") == today.isoformat() for item in hourly
+        )
         if last.get("aggiornato") == today.isoformat() \
-                and dt_util.now().hour >= 15 \
                 and last.get("pun") and last.get("psv") \
-                and not last.get("errori"):
-            # Serie già scaricate oggi: ricalcola comunque confronto e
-            # scadenze (consumo reale/data cambiano senza nuovi scarichi).
+                and not last.get("errori") and has_today \
+                and (now.hour < 15 or has_tomorrow):
+            # Serie già scaricate: ricalcola comunque confronto,
+            # scadenze e costo avvio senza nuovi scarichi.
             data = dict(last)
+            data["pun_orario"] = hourly
             data["confronto"] = self._confronto(
                 data.get("pun") or [], data.get("psv") or []
             )
             data["scadenze"] = self._scadenze(today)
+            data["avvio"] = self.costo_avvio(hourly=hourly)
             await self._notify_alerts(data)
             self._cache["last"] = data
+            self._cache["pun_orario"] = hourly
             await self._store.async_save(self._cache)
             return data
 
@@ -296,19 +348,54 @@ class IndiciCoordinator(DataUpdateCoordinator):
                 "Fonti PUN/PSV non leggibili: "
                 + "; ".join(f"{k}={v}" for k, v in errors.items())
             )
+        hourly = sources.merge_hourly(
+            self._cache.get("pun_orario") or hourly, [], today
+        )
+        self._cache["pun_orario"] = hourly
         data = {
             "pun": pun_series,
             "psv": psv_series,
+            "pun_orario": hourly,
             "fonte_mese_corrente": fonte,
             "aggiornato": today.isoformat(),
+            "scaricato_il": now.isoformat(timespec="seconds"),
             "errori": errors,
             "confronto": self._confronto(pun_series, psv_series),
             "scadenze": self._scadenze(today),
+            "avvio": self.costo_avvio(hourly=hourly),
         }
         await self._notify_alerts(data)
         self._cache["last"] = data
         await self._store.async_save(self._cache)
         return data
+
+    def costo_avvio(self, hourly=None, **overrides) -> dict:
+        """Costo avvio ora vs ore successive (sensore e servizio).
+
+        I parametri del servizio vincono sulla configurazione; senza
+        potenza/durata/tariffa configurati il risultato dichiara il
+        motivo invece di inventare valori.
+        """
+        cfg = self.config
+
+        def pick(key, conf_key):
+            value = overrides.get(key)
+            return cfg.get(conf_key) if value is None else value
+
+        if hourly is None:
+            hourly = (self.data or {}).get("pun_orario") or []
+        return compare.appliance_cost(
+            hourly,
+            dt_util.now().replace(tzinfo=None),
+            power_w=pick("potenza_w", CONF_POTENZA_AVVIO),
+            duration_minutes=pick("durata_minuti", CONF_DURATA_AVVIO),
+            tariff_type=pick("tipo_tariffa", CONF_TIPO_TARIFFA_LUCE),
+            fixed_price=pick("prezzo_luce", CONF_PREZZO_LUCE),
+            spread=pick("spread_luce", CONF_SPREAD_LUCE),
+            horizon_hours=pick(
+                "ore_confronto", CONF_ORE_CONFRONTO_AVVIO
+            ) or DEFAULT_ORE_CONFRONTO_AVVIO,
+        )
 
     def _entity_consumption(self, entity, units) -> float | None:
         """Valore mensile dal sensore configurato, se leggibile e coerente."""

@@ -1,7 +1,7 @@
 """Costanti per Indici Energia."""
 
 DOMAIN = "indici_energia"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 CONF_MONTHS = "months"
 DEFAULT_MONTHS = 24
@@ -24,6 +24,14 @@ CONF_CONSUMO_LUCE_ENTITY = "consumo_luce_entity"  # sensore kWh/mese
 CONF_CONSUMO_GAS_ENTITY = "consumo_gas_entity"    # sensore Smc/mese
 CONF_ANTICIPO_SCADENZA = "anticipo_scadenza_giorni"
 CONF_NOTIFY = "notify_service"              # es. notify.famiglia, vuoto = nessuna
+# Costo avvio elettrodomestico (tutti opzionali, nessun default personale).
+CONF_TIPO_TARIFFA_LUCE = "tipo_tariffa_luce"  # "fissa" | "indicizzata"
+CONF_POTENZA_AVVIO = "potenza_avvio_w"        # W medi del ciclo
+CONF_DURATA_AVVIO = "durata_avvio_minuti"     # durata del ciclo
+CONF_ORE_CONFRONTO_AVVIO = "ore_confronto_avvio"
+TARIFFA_FISSA = "fissa"
+TARIFFA_INDICIZZATA = "indicizzata"
+DEFAULT_ORE_CONFRONTO_AVVIO = 24
 # Chiave storica: Billy non espone il prezzo della materia prima, quindi
 # non è più letta; resta in OPTIONAL_KEYS solo per cancellarla dalle
 # opzioni al primo salvataggio dopo l'aggiornamento.
@@ -41,6 +49,7 @@ OPTIONAL_KEYS = [
     CONF_SCADENZA_GAS, CONF_CONSUMO_GAS_ENTITY, CONF_CONSUMO_GAS,
     CONF_SPREAD_GAS,
     CONF_BILLY_ENTITY, CONF_NOTIFY,
+    CONF_TIPO_TARIFFA_LUCE, CONF_POTENZA_AVVIO, CONF_DURATA_AVVIO,
 ]
 
 # €/Smc = €/MWh * fattore (PCS riferimento ARERA 0,038520 GJ/Smc).

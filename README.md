@@ -3,6 +3,9 @@
 Andamento mensile di **PUN** (luce) e **PSV** (gas) per Home Assistant,
 per confrontare le bollette e valutare un cambio offerta: spread
 effettivo = prezzo materia prima in bolletta − indice del mese.
+In più il **PUN orario** (oggi e domani, appena GME lo pubblica) e il
+**costo di avvio di un elettrodomestico** ora rispetto alle ore
+successive.
 
 ![Card Indici Energia](docs/images/card-indici-energia.png)
 <!-- TODO prima della release: screenshot reale della card in docs/images/card-indici-energia.png -->
@@ -17,6 +20,15 @@ effettivo = prezzo materia prima in bolletta − indice del mese.
   etichettato (`stima: true`, `fonte_mese_corrente: stima`); i mesi
   chiusi sono i valori ufficiali ARERA CMEM,m. Attributi analoghi più
   `ultimo_mese_chiuso`.
+- `sensor.indici_energia_pun_orario` — PUN dell'ora corrente in €/kWh
+  dagli stessi XML orari GME MGP della media mensile (nessuna fonte
+  nuova). Attributi: `serie_oraria` (oggi e domani), `fascia`,
+  `domani_disponibile`, `dati_fino_a`, minimo/massimo delle prossime
+  ore. Domani compare solo dopo la pubblicazione GME del pomeriggio
+  (refresh mirato alle 15:05): prima non viene stimato nulla.
+- `sensor.indici_energia_costo_avvio_elettrodomestico` — costo in € per
+  avviare ora l'elettrodomestico configurato (vedi sotto); attributi
+  con confronto ora vs ore successive, ora migliore e risparmio.
 
 ## Card
 
@@ -81,6 +93,45 @@ configurato arriva un solo promemoria per scadenza/anticipo.
 La chiusura PUN del mese in corso è stimata dai giorni già pubblicati
 (giorni restanti alla media degli ultimi 7) ed etichettata come stima.
 
+## Costo avvio elettrodomestico
+
+Nelle opzioni: **tipo tariffa luce** (`fissa` / `indicizzata`),
+**potenza media** (W) e **durata ciclo** (minuti) dell'elettrodomestico
+e **orizzonte di confronto** (ore, default 24). Nessun default
+personale: senza potenza/durata il sensore resta unavailable con il
+motivo negli attributi; il tipo tariffa, se vuoto, è dedotto solo
+quando inequivocabile (solo prezzo fisso o solo spread configurati,
+dichiarato in `tariffa_fonte`).
+
+- **Indicizzata**: costo = energia del ciclo × (PUN orario + spread),
+  pesato sui minuti di ogni slot orario coperto dalla durata.
+  Attributi: `costo_ora_eur`, `ora_migliore`, `costo_migliore_eur`,
+  `risparmio_eur`/`risparmio_pct`, `attesa_ore`, `confronto` (ora e
+  ogni ora piena successiva entro l'orizzonte, solo avvii coperti per
+  intero da prezzi pubblicati), `dati_fino_a`.
+- **Fissa**: il costo è lo stesso a ogni ora; `risparmio_eur` è 0 e il
+  messaggio lo dichiara. Non serve il PUN orario.
+- Ipotesi dichiarate in `ipotesi`: potenza media costante, **solo
+  materia prima**; oneri, imposte e quota fissa sono esclusi perché
+  non cambiano con l'ora di avvio.
+- Prima della pubblicazione GME del pomeriggio l'orizzonte si ferma a
+  fine giornata (`dati_fino_a`); gli avvii non coperti dai prezzi
+  pubblicati sono esclusi, mai stimati.
+
+Lo stesso calcolo è disponibile come servizio con risposta, con
+parametri che vincono sulle opzioni (utile per elettrodomestici
+diversi da quello configurato):
+
+```yaml
+action: indici_energia.costo_avvio
+data:
+  potenza_w: 1000
+  durata_minuti: 120
+  ore_confronto: 12
+response_variable: avvio
+# avvio.costo_ora_eur, avvio.ora_migliore, avvio.risparmio_eur, ...
+```
+
 ## Fonti e limiti
 
 - **PUN**: download pubblico GME (mercato MGP), media aritmetica delle
@@ -95,9 +146,14 @@ La chiusura PUN del mese in corso è stimata dai giorni già pubblicati
   non è incluso: non esiste una fonte gratuita stabile (i valori
   giornalieri ufficiali sono a pagamento via ICIS Heren), e aumentare
   lo scraping di siti fragili non vale il rischio.
-- Aggiornamento una volta al giorno; storico in cache locale. Se una
-  fonte cambia formato, i sensori restano sugli ultimi dati e compare
-  un avviso in *Riparazioni*.
+- **PUN orario**: stesse righe orarie degli XML GME già scaricati per
+  la media mensile, in cache locale (oggi+domani). Scarichi contenuti:
+  uno al mattino e uno dopo le 15 se manca domani. Se lo scarico
+  fallisce, si resta sulla cache e gli slot mancanti rendono
+  unavailable sensore orario/costo avvio con motivo dichiarato.
+- Storico mensile in cache locale. Se una fonte cambia formato, i
+  sensori restano sugli ultimi dati e compare un avviso in
+  *Riparazioni*.
 
 ## Installazione
 

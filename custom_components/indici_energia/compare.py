@@ -218,3 +218,197 @@ def compare_offer(
             (fixed_total - indexed_total) * 12, 2
         )
     return result
+
+
+def resolve_tariff(tipo, fixed_price, spread) -> dict:
+    """Tipo tariffa luce per il costo avvio, senza default personali.
+
+    Il tipo esplicito in configurazione vince. Se manca, si deduce
+    solo quando è inequivocabile (solo prezzo fisso -> fissa, solo
+    spread -> indicizzata) dichiarandolo in `fonte`; con entrambi o
+    nessuno il risultato è dichiarato non disponibile.
+    """
+    if tipo in ("fissa", "indicizzata"):
+        return {"tipo": tipo, "fonte": "configurazione", "motivo": None}
+    if tipo:
+        return {"tipo": None, "fonte": None,
+                "motivo": "tipo_tariffa_non_valido"}
+    if fixed_price is not None and spread is None:
+        return {"tipo": "fissa", "fonte": "dedotto_da_prezzo_fisso",
+                "motivo": None}
+    if spread is not None and fixed_price is None:
+        return {"tipo": "indicizzata", "fonte": "dedotto_da_spread",
+                "motivo": None}
+    return {"tipo": None, "fonte": None,
+            "motivo": "tipo_tariffa_non_configurato"}
+
+
+def _window_cost(prices: dict, start: dt.datetime, end: dt.datetime,
+                 power_kw: float, spread: float) -> float | None:
+    """Costo materia prima in [start, end) a potenza costante.
+
+    Ogni slot orario contribuisce in proporzione ai minuti coperti;
+    se anche un minuto non ha prezzo pubblicato, None (niente stime
+    su dati mancanti).
+    """
+    total = 0.0
+    cursor = start
+    while cursor < end:
+        slot = cursor.replace(minute=0, second=0, microsecond=0)
+        price = prices.get(slot)
+        if price is None:
+            return None
+        segment_end = min(end, slot + dt.timedelta(hours=1))
+        hours = (segment_end - cursor).total_seconds() / 3600
+        total += power_kw * hours * (price + spread)
+        cursor = segment_end
+    return total
+
+
+def appliance_cost(
+    hourly: list[dict],
+    now: dt.datetime,
+    *,
+    power_w,
+    duration_minutes,
+    tariff_type=None,
+    fixed_price=None,
+    spread=None,
+    horizon_hours: int = 24,
+) -> dict:
+    """Costo di avvio ora vs avvii nelle ore successive.
+
+    Ipotesi dichiarate: potenza media costante per tutta la durata,
+    solo materia prima (PUN orario + spread se indicizzata, prezzo
+    fisso se fissa); oneri, imposte e quota fissa esclusi perché non
+    cambiano con l'ora di avvio. Con tariffa fissa il costo è lo
+    stesso a ogni ora: risparmio 0, dichiarato. Gli avvii confrontati
+    sono ora e ogni ora piena successiva entro l'orizzonte, solo se
+    l'intera durata è coperta da prezzi pubblicati (domani entra
+    dopo la pubblicazione GME; prima l'orizzonte finisce a fine oggi).
+    """
+    base = {
+        "disponibile": False,
+        "motivo": None,
+        "potenza_w": power_w,
+        "durata_minuti": duration_minutes,
+        "orizzonte_ore": horizon_hours,
+        "ipotesi": (
+            "potenza media costante; solo materia prima "
+            "(PUN+spread o prezzo fisso), oneri/imposte/quota "
+            "fissa esclusi"
+        ),
+    }
+    try:
+        power = float(power_w) if power_w is not None else None
+        duration = float(duration_minutes) \
+            if duration_minutes is not None else None
+    except (TypeError, ValueError):
+        power = duration = None
+    if not power or power <= 0 or not duration or duration <= 0:
+        return {**base, "motivo": "potenza_o_durata_non_configurata"}
+    horizon = max(1, min(int(horizon_hours or 24), 48))
+    base["orizzonte_ore"] = horizon
+    energy_kwh = power / 1000 * duration / 60
+    tariff = resolve_tariff(tariff_type, fixed_price, spread)
+    base.update({
+        "tariffa": tariff["tipo"],
+        "tariffa_fonte": tariff["fonte"],
+        "energia_kwh": round(energy_kwh, 4),
+    })
+    if tariff["tipo"] is None:
+        return {**base, "motivo": tariff["motivo"]}
+
+    starts = [now]
+    boundary = now.replace(minute=0, second=0, microsecond=0) \
+        + dt.timedelta(hours=1)
+    while boundary <= now + dt.timedelta(hours=horizon):
+        starts.append(boundary)
+        boundary += dt.timedelta(hours=1)
+
+    if tariff["tipo"] == "fissa":
+        if fixed_price is None:
+            return {**base, "motivo": "prezzo_fisso_non_configurato"}
+        cost = energy_kwh * float(fixed_price)
+        options = [{
+            "inizio": start.isoformat(),
+            "costo_eur": round(cost, 4),
+            "risparmio_vs_ora_eur": 0.0,
+        } for start in starts]
+        return {
+            **base,
+            "disponibile": True,
+            "prezzo_fisso_kwh": fixed_price,
+            "costo_ora_eur": round(cost, 4),
+            "ora_migliore": now.isoformat(),
+            "costo_migliore_eur": round(cost, 4),
+            "risparmio_eur": 0.0,
+            "risparmio_pct": 0.0,
+            "attesa_ore": 0.0,
+            "messaggio": (
+                "Tariffa fissa: nessuna differenza di costo tra "
+                "avviare ora o nelle ore successive."
+            ),
+            "confronto": options,
+            "dati_fino_a": None,
+        }
+
+    if spread is None:
+        return {**base, "motivo": "spread_non_configurato"}
+    prices: dict[dt.datetime, float] = {}
+    for item in hourly or []:
+        try:
+            start = dt.datetime.fromisoformat(item["inizio"])
+            prices[start.replace(tzinfo=None)] = float(item["valore_kwh"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    if not prices:
+        return {**base, "motivo": "dati_orari_non_disponibili",
+                "dati_fino_a": None}
+    data_until = max(prices) + dt.timedelta(hours=1)
+    base["dati_fino_a"] = data_until.isoformat()
+    base["spread_kwh"] = spread
+    span = dt.timedelta(minutes=duration)
+    options = []
+    for start in starts:
+        cost = _window_cost(prices, start, start + span,
+                            power / 1000, float(spread))
+        if cost is not None:
+            options.append({"inizio": start.isoformat(),
+                            "costo_eur": round(cost, 4)})
+    if not options or options[0]["inizio"] != now.isoformat():
+        # Avvio ora non coperto dai prezzi pubblicati: dichiarato,
+        # con le eventuali opzioni successive già calcolabili.
+        return {**base, "motivo": "dati_orari_mancanti",
+                "confronto": options}
+    cost_now = options[0]["costo_eur"]
+    for option in options:
+        option["risparmio_vs_ora_eur"] = round(
+            cost_now - option["costo_eur"], 4
+        )
+    best = min(options, key=lambda o: o["costo_eur"])
+    saving = round(cost_now - best["costo_eur"], 4)
+    wait = (
+        dt.datetime.fromisoformat(best["inizio"]) - now
+    ).total_seconds() / 3600
+    return {
+        **base,
+        "disponibile": True,
+        "costo_ora_eur": cost_now,
+        "prezzo_medio_ora_kwh": round(cost_now / energy_kwh, 6),
+        "ora_migliore": best["inizio"],
+        "costo_migliore_eur": best["costo_eur"],
+        "risparmio_eur": saving,
+        "risparmio_pct": (
+            round(saving / cost_now * 100, 1) if cost_now else 0.0
+        ),
+        "attesa_ore": round(wait, 2),
+        "messaggio": (
+            "Avviare ora è già l'opzione più economica "
+            "nell'orizzonte con prezzi pubblicati."
+            if saving <= 0 else
+            "Aspettare l'ora migliore fa risparmiare "
+            "sulla sola materia prima."
+        ),
+        "confronto": options,
+    }

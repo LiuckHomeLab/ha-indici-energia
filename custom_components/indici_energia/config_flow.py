@@ -14,8 +14,11 @@ from .const import (
     CONF_CONSUMO_GAS_ENTITY,
     CONF_CONSUMO_LUCE,
     CONF_CONSUMO_LUCE_ENTITY,
+    CONF_DURATA_AVVIO,
     CONF_MONTHS,
     CONF_NOTIFY,
+    CONF_ORE_CONFRONTO_AVVIO,
+    CONF_POTENZA_AVVIO,
     CONF_PREZZO_GAS,
     CONF_PREZZO_LUCE,
     CONF_QUOTA_GAS,
@@ -26,10 +29,14 @@ from .const import (
     CONF_SCADENZA_LUCE,
     CONF_SPREAD_GAS,
     CONF_SPREAD_LUCE,
+    CONF_TIPO_TARIFFA_LUCE,
     DEFAULT_ANTICIPO_SCADENZA,
+    DEFAULT_ORE_CONFRONTO_AVVIO,
     DEFAULT_MONTHS,
     DOMAIN,
     MONTH_CHOICES,
+    TARIFFA_FISSA,
+    TARIFFA_INDICIZZATA,
     OPTIONAL_KEYS,
 )
 
@@ -76,6 +83,22 @@ def _schema(current: dict) -> vol.Schema:
         (CONF_CONSUMO_LUCE_ENTITY, _ENTITY()),
         (CONF_CONSUMO_LUCE, _NUM("kWh/mese", "any", 10000)),
         (CONF_SPREAD_LUCE, _NUM("€/kWh", "any", 1)),
+        (CONF_TIPO_TARIFFA_LUCE, selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[
+                    selector.SelectOptionDict(
+                        value=TARIFFA_FISSA, label="Fissa"
+                    ),
+                    selector.SelectOptionDict(
+                        value=TARIFFA_INDICIZZATA,
+                        label="Indicizzata (PUN + spread)",
+                    ),
+                ],
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        )),
+        (CONF_POTENZA_AVVIO, _NUM("W", "any", 20000)),
+        (CONF_DURATA_AVVIO, _NUM("minuti", "any", 1440)),
         (CONF_PREZZO_GAS, _NUM("€/Smc", "any", 5)),
         (CONF_QUOTA_GAS, _NUM("€/mese", "any", 100)),
         (CONF_QUOTA_IND_GAS, _NUM("€/mese", "any", 100)),
@@ -88,6 +111,12 @@ def _schema(current: dict) -> vol.Schema:
         marker, s = opt(key, sel)
         fields[marker] = s
     fields[vol.Required(
+        CONF_ORE_CONFRONTO_AVVIO,
+        default=current.get(
+            CONF_ORE_CONFRONTO_AVVIO, DEFAULT_ORE_CONFRONTO_AVVIO
+        ),
+    )] = _NUM("ore", 1, 48)
+    fields[vol.Required(
         CONF_ANTICIPO_SCADENZA,
         default=current.get(CONF_ANTICIPO_SCADENZA, DEFAULT_ANTICIPO_SCADENZA),
     )] = _NUM("giorni", 1, 365)
@@ -97,8 +126,14 @@ def _schema(current: dict) -> vol.Schema:
 def _clean(user_input: dict) -> dict:
     """Valori da salvare: opzionali assenti = None esplicito (cancellati)."""
     anticipo = user_input.get(CONF_ANTICIPO_SCADENZA)
+    ore = user_input.get(CONF_ORE_CONFRONTO_AVVIO)
     data = {
         CONF_MONTHS: int(user_input[CONF_MONTHS]),
+        CONF_ORE_CONFRONTO_AVVIO: max(
+            1, min(48, int(
+                ore if ore is not None else DEFAULT_ORE_CONFRONTO_AVVIO
+            ))
+        ),
         CONF_ANTICIPO_SCADENZA: int(
             anticipo if anticipo is not None else DEFAULT_ANTICIPO_SCADENZA
         ),
