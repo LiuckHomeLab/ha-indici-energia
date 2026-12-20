@@ -1,5 +1,5 @@
 // Indici Energia card — custom:indici-energia-card
-const VERSION = "0.5.0";
+const VERSION = "0.5.1";
 const MESI = ["gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = (v, d = 3) => v == null || isNaN(v) ? "—" : Number(v).toFixed(d).replace(".", ",");
@@ -340,7 +340,8 @@ class IndiciEnergiaCard extends HTMLElement {
     </div>`;
   }
 }
-customElements.define("indici-energia-card", IndiciEnergiaCard);
+if (!customElements.get("indici-energia-card"))
+  customElements.define("indici-energia-card", IndiciEnergiaCard);
 
 window.customCards = window.customCards || [];
 window.customCards.push({
