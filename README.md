@@ -1,5 +1,7 @@
 # Indici Energia
 
+![Indici Energia](custom_components/indici_energia/brand/logo.png)
+
 Andamento mensile di **PUN** (luce) e **PSV** (gas) per Home Assistant,
 per confrontare le bollette e valutare un cambio offerta: spread
 effettivo = prezzo materia prima in bolletta − indice del mese.
