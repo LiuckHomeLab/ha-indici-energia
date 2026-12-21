@@ -151,12 +151,8 @@ def _schema(current: dict) -> vol.Schema:
         fields[marker] = s
     fields[vol.Required(
         CONF_ORE_CONFRONTO_AVVIO,
-    CONF_PENALE_GAS,
-    CONF_PENALE_LUCE,
         default=current.get(
-            CONF_ORE_CONFRONTO_AVVIO,
-    CONF_PENALE_GAS,
-    CONF_PENALE_LUCE, DEFAULT_ORE_CONFRONTO_AVVIO
+            CONF_ORE_CONFRONTO_AVVIO, DEFAULT_ORE_CONFRONTO_AVVIO
         ),
     )] = _NUM("ore", 1, 48)
     fields[vol.Required(
