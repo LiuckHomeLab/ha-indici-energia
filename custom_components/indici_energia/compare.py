@@ -209,6 +209,24 @@ def compare_offer(
         )
     elif not closed:
         motivo = "indice_mese_chiuso_non_disponibile"
+    # Dati parziali sempre esposti quando calcolabili: una tariffa
+    # indicizzata attuale resta visibile e confrontabile con le
+    # proposte ARERA anche senza un prezzo fisso manuale da valutare
+    # (e viceversa per una fissa attuale senza spread alternativo).
+    stats = series_stats(series, value_key)
+    mean12 = stats.get("media_12_mesi")
+    index_month = closed[-1] if closed else None
+    index_value = index_month[value_key] if index_month else None
+    fee_fixed = fixed_fee or 0.0
+    fee_indexed = fee_fixed if indexed_fee is None else indexed_fee
+    current_price = _tariff_price(
+        tipo_attuale, index_value, fixed_price, spread)
+    alternative_price = _tariff_price(
+        tipo_alternativa, index_value, fixed_price, spread)
+    current_fee = fee_fixed if tipo_attuale == "fissa" else fee_indexed
+    alternative_fee = fee_indexed if tipo_attuale == "fissa" else fee_fixed
+    fee_delta = (fee_fixed - fee_indexed) / consumption \
+        if consumption else 0.0
     base = {
         "tipo_attuale": tipo_attuale,
         "tipo_tariffa_fonte": tariff["fonte"],
@@ -216,6 +234,30 @@ def compare_offer(
         "prezzo_fisso": fixed_price,
         "spread_tipico": spread,
         "spread": spread,
+        "mese_indice": index_month["mese"] if index_month else None,
+        "indice": index_value,
+        "indice_media_12_mesi": mean12,
+        "prezzo_indicizzato": (
+            round(index_value + spread, 6)
+            if index_value is not None and spread is not None else None),
+        "prezzo_indicizzato_media_12_mesi": (
+            round(mean12 + spread, 6)
+            if mean12 is not None and spread is not None else None),
+        "prezzo_attuale": (
+            round(current_price, 6) if current_price is not None else None),
+        "prezzo_alternativa": (
+            round(alternative_price, 6)
+            if alternative_price is not None else None),
+        "quota_fissa": fee_fixed,
+        "quota_indicizzata": fee_indexed,
+        "quota_attuale": current_fee if tipo_attuale else None,
+        "quota_alternativa": alternative_fee if tipo_alternativa else None,
+        "pareggio_prezzo_fisso": (
+            round(index_value + spread - fee_delta, 6)
+            if index_value is not None and spread is not None else None),
+        "pareggio_prezzo_fisso_media_12_mesi": (
+            round(mean12 + spread - fee_delta, 6)
+            if mean12 is not None and spread is not None else None),
         "conviene_valutare_cambio": False,
         "penali_recesso_considerate": False,
         "nota_penali_recesso": (
@@ -227,17 +269,7 @@ def compare_offer(
     if motivo:
         return {"disponibile": False, "motivo": motivo, **base}
 
-    index_month = closed[-1]
-    index_value = index_month[value_key]
     indexed_price = index_value + spread
-    fee_fixed = fixed_fee or 0.0
-    fee_indexed = fee_fixed if indexed_fee is None else indexed_fee
-    current_price = _tariff_price(
-        tipo_attuale, index_value, fixed_price, spread)
-    alternative_price = _tariff_price(
-        tipo_alternativa, index_value, fixed_price, spread)
-    current_fee = fee_fixed if tipo_attuale == "fissa" else fee_indexed
-    alternative_fee = fee_indexed if tipo_attuale == "fissa" else fee_fixed
 
     def monthly(tipo, index):
         price = _tariff_price(tipo, index, fixed_price, spread)
@@ -263,8 +295,6 @@ def compare_offer(
                 round(alt_cost - cur_cost, 2)
                 if cur_cost is not None and alt_cost is not None else None),
         })
-    stats = series_stats(series, value_key)
-    mean12 = stats.get("media_12_mesi")
     result = {
         **base,
         "disponibile": True,
@@ -288,8 +318,6 @@ def compare_offer(
     # Pareggio: indice al quale i costi totali si equivalgono, quote
     # incluse. Senza consumo le quote non sono ripartibili: pareggio
     # sul solo prezzo unitario, dichiarato.
-    fee_delta = (fee_fixed - fee_indexed) / consumption \
-        if consumption else 0.0
     result["pareggio_indice"] = round(
         fixed_price - spread + fee_delta, 6)
     result["pareggio_prezzo_fisso"] = round(

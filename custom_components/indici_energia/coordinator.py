@@ -501,7 +501,10 @@ class IndiciCoordinator(DataUpdateCoordinator):
         return None, None
 
     def _current_annual_total(self, kind, confronto):
-        if not confronto or not confronto.get("disponibile"):
+        # Anche con confronto manuale incompleto (es. indicizzata
+        # attuale senza prezzo fisso da valutare) il costo attuale
+        # serve per classificare le proposte ARERA.
+        if not confronto:
             return None
         annual, _ = self._annual_consumption(kind, confronto)
         if not annual:

@@ -179,3 +179,25 @@ def test_compare_total_cost_not_unit_price():
         current_type="fissa")
     assert c["prezzo_alternativa"] < c["prezzo_attuale"]
     assert c["conviene_valutare_cambio"] is False
+
+def test_compare_partial_indexed_without_fixed_alternative():
+    # Caso Luca: gas indicizzato configurato, nessuna fissa manuale.
+    # Il confronto manuale è incompleto, ma prezzo attuale, media e
+    # pareggio devono restare disponibili per card e proposte ARERA.
+    serie = [{"mese": "2025-12", "valore_smc": 0.60,
+              "parziale": False}] + [
+        {"mese": f"2026-{m:02d}", "valore_smc": 0.60,
+         "parziale": False} for m in range(1, 11)] + [
+        {"mese": "2026-11", "valore_smc": 0.964, "parziale": False}]
+    c = compare.compare_offer(
+        fixed_price=None, fixed_fee=None, indexed_fee=4.5, spread=0.05,
+        consumption=55, series=serie, value_key="valore_smc",
+        current_type="indicizzata")
+    assert c["disponibile"] is False
+    assert c["motivo"] == "prezzo_fisso_alternativo_non_configurato"
+    assert c["prezzo_attuale"] == 1.014
+    assert c["prezzo_alternativa"] is None
+    assert c["quota_attuale"] == 4.5
+    assert c["indice_media_12_mesi"] is not None
+    assert c["prezzo_indicizzato_media_12_mesi"] is not None
+    assert c["pareggio_prezzo_fisso"] is not None

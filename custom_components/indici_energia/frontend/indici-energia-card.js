@@ -1,5 +1,5 @@
 // Indici Energia card — custom:indici-energia-card, -luce-card, -gas-card
-const VERSION = "0.6.2";
+const VERSION = "0.6.3";
 const MESI = ["gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"];
 const MESI_L = ["gennaio","febbraio","marzo","aprile","maggio","giugno","luglio","agosto","settembre","ottobre","novembre","dicembre"];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -64,6 +64,16 @@ class IndiciEnergiaCommodityCard extends HTMLElement {
   _verdict(a, cf) {
     const k = KIND[this._kind];
     if (!cf || cf.disponibile === false) {
+      if (cf && cf.prezzo_attuale != null) {
+        const tipo = cf.tipo_attuale === "indicizzata" ? "indicizzata" : "fissa";
+        const pareggio = cf.tipo_attuale === "indicizzata"
+          && cf.pareggio_prezzo_fisso_media_12_mesi != null
+          ? ` Una fissa conviene sotto <b>${fmt(cf.pareggio_prezzo_fisso_media_12_mesi)} ${k.unit}</b> a parità di quota (media 12 mesi).`
+          : "";
+        return `<div class="verdict"><div class="vk">✓ VERDETTO ${this._kind.toUpperCase()}</div>
+          <div class="vbig">La tua ${tipo}: ${fmt(cf.prezzo_attuale)} ${k.unit}</div>
+          <p>${cf.mese_indice ? `${esc(meseNome(cf.mese_indice))}: ` : ""}${cf.tipo_attuale === "indicizzata" ? `${k.index} ${fmt(cf.indice)} + spread ${fmt(cf.spread)}` : "prezzo fisso configurato"}${cf.quota_attuale ? ` · quota ${fmt(cf.quota_attuale, 2)} €/mese` : ""}.${pareggio} Confronto con le proposte ARERA qui sotto; l'alternativa manuale è facoltativa.</p></div>`;
+      }
       return `<div class="verdict warn"><div class="vk">◐ VERDETTO ${this._kind.toUpperCase()}</div>
         <div class="vbig">Confronto da completare</div>
         <p>${esc(MOTIVI[cf && cf.motivo] || "Configura tariffa attuale e alternativa nelle opzioni.")}</p></div>`;
@@ -106,7 +116,9 @@ class IndiciEnergiaCommodityCard extends HTMLElement {
       ${kpi(curLabel, cf && cf.prezzo_attuale != null ? fmt(cf.prezzo_attuale) : "—",
         cf && cf.quota_attuale != null ? `${k.unit} + ${fmt(cf.quota_attuale, 2)} €/mese` : k.unit, "green")}
       ${kpi(altLabel, cf && cf.prezzo_alternativa != null ? fmt(cf.prezzo_alternativa) : "—",
-        cf && cf.quota_alternativa != null ? `${k.unit} + ${fmt(cf.quota_alternativa, 2)} €/mese` : k.unit)}
+        cf && cf.prezzo_alternativa != null
+          ? `${k.unit}${cf.quota_alternativa ? ` + ${fmt(cf.quota_alternativa, 2)} €/mese` : ""}`
+          : "facoltativa · proposte sotto")}
       ${kpi("Media 12 mesi", fmt(a.media_12_mesi),
         `${k.unit}${a.variazione_anno_pct != null ? ` · anno ${a.variazione_anno_pct > 0 ? "+" : ""}${fmt(a.variazione_anno_pct, 1)}%` : ""}`,
         a.variazione_anno_pct > 0 ? "amber" : "")}
@@ -342,8 +354,9 @@ class IndiciEnergiaCard extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     if (!this._luce) this.setConfig(this._config || {});
-    this.innerHTML = `<style>${IE_CSS}</style><div class="ie-card" id="ie-luce"></div>
-      <div class="ie-card" id="ie-gas" style="margin-top:12px"></div>`;
+    this.innerHTML = `<style>${IE_CSS}</style><div class="ie-combined">
+      <div class="ie-card" id="ie-luce"></div>
+      <div class="ie-card" id="ie-gas"></div></div>`;
     const luce = this.querySelector("#ie-luce"), gas = this.querySelector("#ie-gas");
     this._luce._hass = hass; this._gas._hass = hass;
     luce.innerHTML = this._luce._content();
@@ -358,6 +371,8 @@ class IndiciEnergiaCard extends HTMLElement {
 }
 
 const IE_CSS = `
+  .ie-combined{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
+  @media(min-width:900px){.ie-combined{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
   .ie-card{background:var(--ha-card-background,var(--card-background-color));border-radius:24px;
     padding:18px;color:var(--primary-text-color);font-family:var(--primary-font-family,Arial,sans-serif);
     box-shadow:var(--ha-card-box-shadow,none);box-sizing:border-box}

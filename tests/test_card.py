@@ -74,3 +74,9 @@ def test_card_separate_luce_gas():
     assert 'fornitore_luce: "Octopus"' not in CARD
     assert 'default: "Octopus"' not in CARD
     assert 'default: "Duferco"' not in CARD
+
+def test_combinata_due_colonne_desktop():
+    assert 'class="ie-combined"' in CARD
+    assert "@media(min-width:900px)" in CARD
+    assert ".ie-combined{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}" in CARD
+    assert "La tua ${tipo}" in CARD
