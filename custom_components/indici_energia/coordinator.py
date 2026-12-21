@@ -528,36 +528,24 @@ class IndiciCoordinator(DataUpdateCoordinator):
     async def _fetch_offer_catalogs(self):
         """Scarica i cataloghi Open Data linkati dalla pagina ufficiale.
 
-        Solo link XML/ZIP della pagina Open Data Portale Offerte;
-        dimensione e numero file limitati. Se la pagina non espone
-        link diretti, errore dichiarato (mai scraping inventato).
+        Solo i file giornalieri offerte (PO_Offerte_E/G/D_PLACET/
+        MLIBERO) alla giornata più recente per tipo: Parametri e
+        prezzi storici linkati dalla stessa pagina non sono offerte
+        e non vanno scaricati. Se la pagina cambia formato, errore
+        dichiarato (mai scraping inventato).
         """
-        from urllib.parse import urljoin
-
         page = await self._fetch(ARERA_OFFERTE_URL)
         html = page.decode("utf-8", "ignore")
-        links = []
-        for href in re.findall(r'href=["\']([^"\']+)["\']', html, re.I):
-            low = href.lower()
-            # URL CMS a hash: nessun nome parlante, contano estensione
-            # e contesto pagina Open Data. PDF tecnici esclusi.
-            if any(low.split("?")[0].endswith(ext)
-                   for ext in (".xml", ".zip", ".csv")):
-                url = urljoin(ARERA_OFFERTE_URL, href)
-                if url not in links:
-                    links.append(url)
+        links = offers.select_catalog_links(html, ARERA_OFFERTE_URL)
         if not links:
             raise ValueError(
-                "nessun catalogo XML/ZIP linkato dalla pagina Open Data")
+                "nessun catalogo offerte linkato dalla pagina Open Data")
         parsed = []
-        for url in links[:6]:
+        for url, hint in links:
             payload = await self._fetch(url)
             if len(payload) > 40 * 1024 * 1024:
                 _LOGGER.warning("Catalogo offerte troppo grande: %s", url)
                 continue
-            hint = "gas" if "gas" in url.lower() else \
-                "luce" if any(k in url.lower()
-                              for k in ("luce", "elettr")) else None
             if payload[:2] == b"PK":
                 with zipfile.ZipFile(io.BytesIO(payload)) as archive:
                     for name in archive.namelist():

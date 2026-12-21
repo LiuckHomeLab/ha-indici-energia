@@ -76,8 +76,10 @@ alternative per fornitura con la formula:
 Un prezzo unitario più basso con quota alta può quindi perdere.
 Le indicizzate sono stimate con l'indice medio degli ultimi 12 mesi.
 Escluse e conteggiate: dual fuel, non domestiche, scadute, fuori
-zona dichiarata, senza quota fissa o prezzo/spread leggibile, strutture
-miste/onnicomprensive.
+zona dichiarata (incluse le zone dichiarate solo con codici
+ISTAT/regione, non verificabili dal solo comune/CAP), senza quota
+fissa o prezzo/spread leggibile, indicizzate su indici senza media
+12 mesi (TTF, Psbil, PE, CMEM), strutture miste/onnicomprensive.
 
 > ⚠ Eventuali penali o costi di recesso dal contratto attuale **non
 > sono considerati** nel confronto. Esclusi anche oneri di rete e

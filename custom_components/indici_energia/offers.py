@@ -54,7 +54,8 @@ def _num(value):
 def _date(value):
     if not value:
         return None
-    text = str(value).strip()[:10]
+    # Tracciato SII: "31/01/2027_23:59:59"; PLACET: "31/01/2027".
+    text = str(value).strip().split("_")[0].split(" ")[0][:10]
     for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y%m%d"):
         try:
             return dt.datetime.strptime(text, fmt).date().isoformat()
@@ -71,7 +72,7 @@ _SYNONYMS = {
     "codice": ("codice_offerta", "cod_offerta", "id_offerta", "codice",
                "code", "offer_code"),
     "fornitura": ("tipo_fornitura", "fornitura", "commodity", "settore",
-                  "tipo_servizio", "energia"),
+                  "tipo_servizio"),
     "tipo_prezzo": ("tipo_prezzo", "tipologia_prezzo", "prezzo_tipo",
                     "modalita_prezzo", "tipo_offerta", "price_type"),
     "prezzo": ("pvol", "prezzo_fisso", "prezzo_energia", "prezzo_materia_prima",
@@ -79,7 +80,8 @@ _SYNONYMS = {
                "price", "costo_consumo"),
     "spread": ("pvol", "spread", "margine", "corrispettivo_spread",
                "componente_spread", "delta"),
-    "indice": ("indice", "indice_riferimento", "index"),
+    "indice": ("indice", "indice_riferimento", "idx_prezzo_energia",
+               "index"),
     "quota_annua": ("pfix", "quota_fissa_annua", "corrispettivo_fisso_annuo",
                     "quota_annua", "cvs_annuo", "quota_fissa_anno",
                     "fixed_fee_year"),
@@ -88,7 +90,7 @@ _SYNONYMS = {
                    "fixed_fee_month"),
     "quota": ("quota_fissa", "corrispettivo_fisso", "cvs",
               "componente_fissa", "fixed_fee"),
-    "validita": ("data_fine_sottoscrivibilita", "fine_sottoscrivibilita", "validita_fino", "data_fine_validita", "fine_validita",
+    "validita": ("data_fine", "data_fine_sottoscrivibilita", "fine_sottoscrivibilita", "validita_fino", "data_fine_validita", "fine_validita",
                  "scadenza_offerta", "valida_fino_al", "data_scadenza",
                  "valid_to", "end_date"),
     "durata": ("durata_mesi", "durata_prezzo_mesi", "durata",
@@ -107,7 +109,11 @@ def _pick(fields: dict, key: str):
         if fields.get(name) not in (None, ""):
             return fields[name]
     # Match parziale: tag contenente il sinonimo più specifico.
+    # Sinonimi corti esclusi: "area" matcherebbe MACROAREA,
+    # "cap"/"url" tag estranei del tracciato SII.
     for name in _SYNONYMS[key]:
+        if len(name) < 6:
+            continue
         for tag, value in fields.items():
             if name in tag and value not in (None, ""):
                 return value
@@ -136,6 +142,24 @@ def _price_type(fields, prezzo, spread):
     return None
 
 
+# Codici tracciato SII "Trasmissione Offerte Mercato Retail".
+_TIPO_MERCATO = {"01": "luce", "02": "gas", "03": "dual"}
+_TIPO_CLIENTE = {"01": "domestico", "02": "altri usi",
+                 "03": "condominio uso domestico"}
+_INDICI = {"01": "PUN", "08": "PUN", "12": "PUN", "02": "TTF",
+           "09": "TTF", "14": "TTF", "03": "PSV", "10": "PSV",
+           "13": "PSV", "04": "Psbil", "11": "Psbil", "15": "Psbil",
+           "05": "PE", "06": "CMEM", "07": "Pfor", "99": "altro"}
+
+
+def _piva(fields):
+    for key in ("piva_utente", "p_iva", "partita_iva", "partitaiva",
+                "piva", "codice_fiscale_venditore"):
+        if fields.get(key) not in (None, ""):
+            return str(fields[key]).strip()
+    return None
+
+
 def _normalize(fields: dict, hint=None) -> dict | None:
     venditore = _pick(fields, "venditore")
     nome = _pick(fields, "nome")
@@ -156,29 +180,45 @@ def _normalize(fields: dict, hint=None) -> dict | None:
         # (CVS ARERA è espresso in €/anno); sotto, mensile.
         if quota is not None:
             quota_annua = quota if quota > 30 else quota * 12
+    mercato = _TIPO_MERCATO.get(
+        str(fields.get("tipo_mercato") or "").strip().zfill(2))
+    cliente_raw = _pick(fields, "cliente")
+    cliente = _TIPO_CLIENTE.get(
+        str(cliente_raw or "").strip().zfill(2),
+        str(cliente_raw).strip() if cliente_raw else None)
+    indice_raw = _pick(fields, "indice")
+    indice = _INDICI.get(
+        str(indice_raw or "").strip().zfill(2),
+        str(indice_raw).strip() if indice_raw else None)
+    durata = _num(_pick(fields, "durata"))
     return {
         "venditore": str(venditore or "").strip() or None,
         "nome": str(nome or "").strip() or None,
         "codice": (str(_pick(fields, "codice")).strip()
                    if _pick(fields, "codice") else None),
-        "fornitura": _commodity(_pick(fields, "fornitura"), hint),
+        "partita_iva": _piva(fields),
+        "fornitura": (mercato if mercato in ("luce", "gas")
+                      else _commodity(_pick(fields, "fornitura"), hint)),
         "tipo_prezzo": tipo,
         "prezzo": prezzo if tipo == "fissa" else None,
         "spread": spread if tipo == "indicizzata" else None,
-        "indice": (str(_pick(fields, "indice")).strip()
-                   if _pick(fields, "indice") else None),
+        "indice": indice,
         "quota_annua_eur": quota_annua,
         "quota_mese_eur": (
             round(quota_annua / 12, 4) if quota_annua is not None else None),
         "validita_fino": _date(_pick(fields, "validita")),
-        "durata_mesi": _num(_pick(fields, "durata")),
+        # DURATA -1 nel tracciato SII = prezzo senza scadenza fissa.
+        "durata_mesi": durata if durata and durata > 0 else None,
         "link": (str(_pick(fields, "link")).strip()
                  if _pick(fields, "link") else None),
         "zona": (str(_pick(fields, "zona")).strip()
                  if _pick(fields, "zona") else None),
-        "cliente": (str(_pick(fields, "cliente")).strip()
-                    if _pick(fields, "cliente") else None),
-        "dual_fuel": _norm(_pick(fields, "dual")) in (
+        "zone_regioni": None,
+        "zone_province": None,
+        "zone_comuni": None,
+        "cliente": cliente,
+        "dual_fuel": mercato == "dual" or _norm(
+            _pick(fields, "dual")) in (
             "1", "true", "si", "yes", "dual", "dual_fuel"),
     }
 
@@ -245,6 +285,20 @@ def _component_value(comp):
     standard = [(f, v) for f, v in rows
                 if not f.get("consumo_da") and not f.get("consumo_a")]
     chosen = standard or rows[:1]
+    # Fasce SII: 01=F1/mono, 02=F2, 03=F3, 91=F2+F3, 92=F1+F3,
+    # 93=F1+F2. Pesi domestici convenzionali F1 33/F2 31/F3 36.
+    # Più righe stessa fascia = periodi successivi: vale la prima.
+    by_band: dict[str, float] = {}
+    for fields, value in chosen:
+        band = str(fields.get("fascia_componente") or "").strip().zfill(2)
+        by_band.setdefault(band, value)
+    weights = {"01": .33, "02": .31, "03": .36,
+               "91": .67, "92": .69, "93": .64}
+    if len(by_band) == 1:
+        return next(iter(by_band.values()))
+    if set(by_band) in ({"01", "02", "03"}, {"01", "91"},
+                        {"02", "93"}, {"03", "92"}):
+        return sum(by_band[b] * weights[b] for b in by_band)
     values = [v for _, v in chosen]
     if len(values) == 3:
         return values[0] * .33 + values[1] * .31 + values[2] * .36
@@ -274,12 +328,18 @@ def _parse_sii_offer(elem, hint=None):
     has_unit = False
     for comp in components:
         cfields = _flatten(comp)
+        # TIPOLOGIA 02 = componente opzionale: non nel costo base.
+        if str(cfields.get("tipologia") or "").strip().zfill(2) == "02":
+            continue
         macro = str(cfields.get("macroarea") or "").strip().zfill(2)
         unit = str(cfields.get("unita_misura") or "").strip().zfill(2)
         value = _component_value(comp)
         if value is None:
             continue
-        if macro == "01" and unit in ("01", "05"):
+        # Macroarea 01 = commercializzazione quota fissa (€/anno,
+        # unità 01; unità 05 € è una tantum, esclusa). 02/04/06 =
+        # quota energia/spread/FER in €/kWh (03) o €/Smc (04).
+        if macro == "01" and unit == "01":
             quota_annua = (quota_annua or 0.0) + value
         elif macro in ("02", "04", "06") and unit in ("03", "04"):
             unit_price += value
@@ -290,11 +350,14 @@ def _parse_sii_offer(elem, hint=None):
     if offer is None:
         offer = {
             "venditore": None, "nome": None, "codice": None,
+            "partita_iva": _piva(fields),
             "fornitura": _commodity(_pick(fields, "fornitura"), hint),
             "tipo_prezzo": tipo, "prezzo": None, "spread": None,
             "indice": None, "quota_annua_eur": None,
             "quota_mese_eur": None, "validita_fino": None,
             "durata_mesi": None, "link": None, "zona": None,
+            "zone_regioni": None, "zone_province": None,
+            "zone_comuni": None,
             "cliente": None, "dual_fuel": False,
         }
     offer["tipo_prezzo"] = tipo
@@ -303,15 +366,92 @@ def _parse_sii_offer(elem, hint=None):
     if quota_annua is not None:
         offer["quota_annua_eur"] = quota_annua
         offer["quota_mese_eur"] = round(quota_annua / 12, 4)
-    piva = fields.get("partita_iva") or fields.get("partitaiva") or \
-        fields.get("piva") or fields.get("codice_fiscale_venditore")
-    offer["partita_iva"] = str(piva).strip() if piva else None
+    piva = offer.get("partita_iva") or _piva(fields)
+    offer["partita_iva"] = piva
     if not offer.get("venditore") and piva:
-        offer["venditore"] = f"P.IVA {str(piva).strip()}"
+        offer["venditore"] = f"P.IVA {piva}"
     if not offer.get("nome"):
         offer["nome"] = fields.get("nome_offerta") or \
             fields.get("denominazione_offerta")
+    # ZoneOfferta: elenchi di codici regione/provincia/comune ISTAT.
+    # Assente/vuota = offerta nazionale.
+    for key, tag in (("zone_regioni", "regione"),
+                     ("zone_province", "provincia"),
+                     ("zone_comuni", "comune")):
+        values = [(e.text or "").strip() for e in elem.iter()
+                  if _norm(e.tag.split("}")[-1]) == tag
+                  and (e.text or "").strip()]
+        # REGIONE/PROVINCIA/COMUNE compaiono solo in ZoneOfferta.
+        offer[key] = sorted(set(values)) or None
+    if any(offer[k] for k in
+           ("zone_regioni", "zone_province", "zone_comuni")):
+        offer["zona"] = None  # conta la verifica strutturata
     return offer
+
+
+def _placet_offer(fields, hint=None):
+    """CSV PLACET reale: p_fix_f/p_fix_v (€/anno), p_vol_* / p_vol,
+    alpha = spread delle variabili. Gli zeri sono segnaposto delle
+    colonne non applicabili (fasce alternative, fisso/variabile)."""
+    if "p_fix_f" not in fields and "p_fix_v" not in fields:
+        return None
+    tipo_text = _norm(fields.get("tipo_offerta"))
+    if "variabil" in tipo_text:
+        tipo = "indicizzata"
+    elif "fiss" in tipo_text:
+        tipo = "fissa"
+    else:
+        return None
+    fornitura = hint
+    if fornitura not in ("luce", "gas"):
+        # Schema gas: colonna p_vol singola; luce: p_vol_f1 & co.
+        fornitura = "gas" if "p_vol" in fields else "luce"
+    quota = _num(fields.get("p_fix_v" if tipo == "indicizzata"
+                            else "p_fix_f"))
+    prezzo = spread = None
+    if tipo == "indicizzata":
+        spread = _num(fields.get("alpha"))
+    elif fornitura == "gas":
+        prezzo = _num(fields.get("p_vol"))
+    else:
+        mono = _num(fields.get("p_vol_mono"))
+        bf1, bf23 = _num(fields.get("p_vol_bf1")), \
+            _num(fields.get("p_vol_bf23"))
+        bands = [_num(fields.get(k)) for k in
+                 ("p_vol_f1", "p_vol_f2", "p_vol_f3")]
+        if mono:
+            prezzo = mono
+        elif bf1 and bf23:
+            prezzo = bf1 * .33 + bf23 * .67
+        elif all(bands):
+            prezzo = bands[0] * .33 + bands[1] * .31 + bands[2] * .36
+    def _list(key):
+        values = [v.strip() for v in
+                  str(fields.get(key) or "").split(";") if v.strip()]
+        return sorted(set(values)) or None
+    return {
+        "venditore": (fields.get("denominazione") or "").strip() or None,
+        "nome": (fields.get("nome_offerta") or "").strip() or None,
+        "codice": (fields.get("cod_offerta") or "").strip() or None,
+        "partita_iva": _piva(fields),
+        "fornitura": fornitura,
+        "tipo_prezzo": tipo,
+        "prezzo": prezzo,
+        "spread": spread,
+        "indice": None,  # PLACET variabile: PUN (luce) / PSV (gas)
+        "quota_annua_eur": quota,
+        "quota_mese_eur": (round(quota / 12, 4)
+                           if quota is not None else None),
+        "validita_fino": _date(fields.get("data_fine")),
+        "durata_mesi": 12,
+        "link": (fields.get("url_offerta") or "").strip() or None,
+        "zona": None,
+        "zone_regioni": _list("regione"),
+        "zone_province": _list("provincia"),
+        "zone_comuni": _list("comune"),
+        "cliente": (fields.get("tipo_cliente") or "").strip() or None,
+        "dual_fuel": False,
+    }
 
 
 def _parse_csv(text, hint=None):
@@ -324,10 +464,9 @@ def _parse_csv(text, hint=None):
     offers = []
     for row in csv.DictReader(io.StringIO(text), dialect=dialect):
         fields = {_norm(k): v for k, v in row.items() if k}
-        offer = _normalize(fields, hint)
+        offer = _placet_offer(fields, hint) or _normalize(fields, hint)
         if offer:
-            piva = fields.get("partita_iva") or fields.get("partitaiva") or fields.get("piva")
-            offer["partita_iva"] = str(piva).strip() if piva else None
+            offer["partita_iva"] = offer.get("partita_iva") or _piva(fields)
             offers.append(offer)
     return offers
 
@@ -366,10 +505,16 @@ def parse_offers(payload, hint=None) -> list[dict]:
     except ET.ParseError:
         return []
     # Tracciato SII strutturato (ComponenteImpresa/IntervalloPrezzi).
+    # Solo gli elementi <offerta> veri: il contenitore radice
+    # (ListaOfferteMercatoLibero) sommerebbe tutte le componenti.
+    sii_elems = [e for e in root.iter()
+                 if _norm(e.tag.split("}")[-1]) == "offerta"]
+    if not sii_elems:
+        sii_elems = [e for e in root.iter()
+                     if "offert" in _norm(e.tag.split("}")[-1])]
     sii = []
-    for elem in root.iter():
-        if "offert" in _norm(elem.tag.split("}")[-1]) and \
-                _find_all(elem, "componenteimpresa"):
+    for elem in sii_elems:
+        if _find_all(elem, "componenteimpresa"):
             offer = _parse_sii_offer(elem, hint)
             if offer:
                 sii.append(offer)
@@ -406,7 +551,56 @@ def parse_offers(payload, hint=None) -> list[dict]:
     return offers
 
 
+# File giornalieri Open Data: PO_Offerte_{E|G|D}_{PLACET|MLIBERO}_
+# AAAAMMGG.{csv|xml}. Parametri e prezzi storici non sono offerte.
+_CATALOG_RE = re.compile(
+    r"PO_Offerte_([EGD])_(PLACET|MLIBERO)_(\d{8})\.(?:csv|xml)$",
+    re.IGNORECASE)
+
+
+def select_catalog_links(html: str, base_url: str) -> list[tuple[str, str | None]]:
+    """(url, hint fornitura) dei cataloghi più recenti per tipo.
+
+    La pagina può elencare più giornate e file non-offerta: si tiene
+    solo la giornata più recente per ciascun tipo (E/G/D ×
+    PLACET/MLIBERO). Lista vuota se il formato cambia: il chiamante
+    dichiara l'errore invece di scaricare file a caso.
+    """
+    from urllib.parse import urljoin
+
+    best: dict[tuple[str, str], tuple[str, str]] = {}
+    for href in re.findall(r'href=["\']([^"\']+)["\']', html or "", re.I):
+        match = _CATALOG_RE.search(href.split("?")[0])
+        if not match:
+            continue
+        commodity, kind, day = (match.group(1).upper(),
+                                match.group(2).upper(), match.group(3))
+        key = (commodity, kind)
+        if key not in best or day > best[key][1]:
+            best[key] = (urljoin(base_url, href), day)
+    hints = {"E": "luce", "G": "gas", "D": None}
+    return [(url, hints[commodity])
+            for (commodity, _kind), (url, _day) in sorted(best.items())]
+
+
 def _zone_ok(offer, comune, cap) -> bool:
+    regioni = offer.get("zone_regioni") or []
+    province = offer.get("zone_province") or []
+    comuni = offer.get("zone_comuni") or []
+    if regioni or province or comuni:
+        # Elenchi quasi completi = offerta di fatto nazionale.
+        if len(regioni) >= 15 or len(province) >= 50 \
+                or len(comuni) >= 1000:
+            return True
+        declared = [_norm(v) for v in regioni + province + comuni]
+        if comune and _norm(comune) in declared:
+            return True
+        if cap and str(cap).strip() in (regioni + province + comuni):
+            return True
+        # Solo codici ISTAT/regione: senza tabella comune→codice non
+        # è verificabile che il comune configurato sia incluso.
+        # Meglio escludere e contare che proporre non attivabili.
+        return False
     zona = _norm(offer.get("zona"))
     if not zona:
         return True
@@ -456,6 +650,10 @@ def rank_offers(offers, *, fornitura, annual_consumption, index_mean,
 
         if offer.get("fornitura") not in (None, fornitura):
             continue
+        if offer.get("fornitura") is None and not offer.get("dual_fuel"):
+            # Commodity ignota: non proporla sia come luce sia gas.
+            drop("fornitura_non_leggibile")
+            continue
         if offer.get("dual_fuel"):
             drop("dual_fuel")
             continue
@@ -479,9 +677,19 @@ def rank_offers(offers, *, fornitura, annual_consumption, index_mean,
         if offer.get("quota_annua_eur") is None:
             drop("quota_fissa_non_leggibile")
             continue
+        if not 0 <= offer["quota_annua_eur"] <= 1000:
+            drop("quota_fuori_scala")
+            continue
+        if offer["tipo_prezzo"] == "indicizzata" and \
+                offer.get("indice") not in (None, "PUN", "PSV"):
+            # TTF/Psbil/PE/CMEM: nessuna media 12 mesi disponibile,
+            # stimarla col PUN/PSV sarebbe un numero inventato.
+            drop("indice_non_supportato")
+            continue
         raw = offer.get("prezzo") if offer["tipo_prezzo"] == "fissa" \
             else offer.get("spread")
-        limits = (0, 1.5) if fornitura == "luce" else (0, 3)
+        # Prezzo fisso 0 = segnaposto, non un'offerta gratuita.
+        limits = (0.001, 1.5) if fornitura == "luce" else (0.001, 3)
         if offer["tipo_prezzo"] == "indicizzata":
             limits = (-0.2, 0.5) if fornitura == "luce" else (-0.5, 1)
         if raw is None or not limits[0] <= raw <= limits[1]:
