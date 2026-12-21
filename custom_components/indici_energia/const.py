@@ -1,7 +1,7 @@
 """Costanti per Indici Energia."""
 
 DOMAIN = "indici_energia"
-VERSION = "0.6.3"
+VERSION = "0.6.4"
 
 CONF_MONTHS = "months"
 DEFAULT_MONTHS = 24
@@ -38,6 +38,8 @@ CONF_CONSUMO_ANNUO_GAS = "consumo_annuo_gas_smc"
 CONF_PROPOSTE_ATTIVE = "proposte_arera_attive"
 CONF_TIPO_PROPOSTE = "tipo_proposte"  # tutte | fisse | indicizzate
 CONF_SOGLIA_PROPOSTE = "soglia_risparmio_proposte_eur"
+CONF_PENALE_LUCE = "penale_recesso_luce_eur"
+CONF_PENALE_GAS = "penale_recesso_gas_eur"
 PROPOSTE_TUTTE = "tutte"
 PROPOSTE_FISSE = "fisse"
 PROPOSTE_INDICIZZATE = "indicizzate"
@@ -72,6 +74,7 @@ OPTIONAL_KEYS = [
     CONF_POTENZA_AVVIO, CONF_DURATA_AVVIO,
     CONF_COMUNE, CONF_CAP,
     CONF_CONSUMO_ANNUO_LUCE, CONF_CONSUMO_ANNUO_GAS,
+    CONF_PENALE_LUCE, CONF_PENALE_GAS,
 ]
 
 # €/Smc = €/MWh * fattore (PCS riferimento ARERA 0,038520 GJ/Smc).

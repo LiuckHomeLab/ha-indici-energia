@@ -22,6 +22,8 @@ from .const import (
     CONF_MONTHS,
     CONF_NOTIFY,
     CONF_ORE_CONFRONTO_AVVIO,
+    CONF_PENALE_GAS,
+    CONF_PENALE_LUCE,
     CONF_POTENZA_AVVIO,
     CONF_PREZZO_GAS,
     CONF_PREZZO_LUCE,
@@ -127,6 +129,7 @@ def _schema(current: dict) -> vol.Schema:
         )),
         (CONF_SCADENZA_ALT_LUCE, selector.DateSelector()),
         (CONF_CONSUMO_ANNUO_LUCE, _NUM("kWh/anno", "any", 100000)),
+        (CONF_PENALE_LUCE, _NUM("€", "any", 10000)),
         (CONF_POTENZA_AVVIO, _NUM("W", "any", 20000)),
         (CONF_DURATA_AVVIO, _NUM("minuti", "any", 1440)),
         (CONF_PREZZO_GAS, _NUM("€/Smc", "any", 5)),
@@ -139,6 +142,7 @@ def _schema(current: dict) -> vol.Schema:
         (CONF_TIPO_TARIFFA_GAS, _TIPO("PSV")),
         (CONF_SCADENZA_ALT_GAS, selector.DateSelector()),
         (CONF_CONSUMO_ANNUO_GAS, _NUM("Smc/anno", "any", 50000)),
+        (CONF_PENALE_GAS, _NUM("€", "any", 10000)),
         (CONF_COMUNE, selector.TextSelector()),
         (CONF_CAP, selector.TextSelector()),
         (CONF_NOTIFY, selector.TextSelector()),
@@ -147,8 +151,12 @@ def _schema(current: dict) -> vol.Schema:
         fields[marker] = s
     fields[vol.Required(
         CONF_ORE_CONFRONTO_AVVIO,
+    CONF_PENALE_GAS,
+    CONF_PENALE_LUCE,
         default=current.get(
-            CONF_ORE_CONFRONTO_AVVIO, DEFAULT_ORE_CONFRONTO_AVVIO
+            CONF_ORE_CONFRONTO_AVVIO,
+    CONF_PENALE_GAS,
+    CONF_PENALE_LUCE, DEFAULT_ORE_CONFRONTO_AVVIO
         ),
     )] = _NUM("ore", 1, 48)
     fields[vol.Required(

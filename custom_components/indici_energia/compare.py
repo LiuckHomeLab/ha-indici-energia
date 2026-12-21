@@ -159,6 +159,7 @@ def compare_offer(
     value_key: str,
     consumption_info: dict | None = None,
     current_type: str | None = None,
+    withdrawal_penalty: float | None = None,
 ) -> dict:
     """Confronto bidirezionale tariffa attuale vs alternativa opposta.
 
@@ -259,10 +260,11 @@ def compare_offer(
             round(mean12 + spread - fee_delta, 6)
             if mean12 is not None and spread is not None else None),
         "conviene_valutare_cambio": False,
-        "penali_recesso_considerate": False,
+        "penali_recesso_considerate": withdrawal_penalty is not None,
+        "penale_recesso_attuale_eur": withdrawal_penalty,
         "nota_penali_recesso": (
-            "Eventuali penali o costi di recesso dal contratto attuale "
-            "non sono considerati nel confronto."
+            "penali o costi di recesso dal contratto attuale inclusa solo se "
+            "inserita manualmente nelle opzioni; vuoto = non considerata."
         ),
         **info,
     }
@@ -352,6 +354,16 @@ def compare_offer(
             "risparmio_cambio_annuo_eur": round(
                 (current_total - alternative_total) * 12, 2),
             "conviene_valutare_cambio": alternative_total < current_total,
+            "costo_primo_anno_alternativa_eur": round(
+                alternative_total * 12 + (withdrawal_penalty or 0), 2),
+            "risparmio_primo_anno_eur": round(
+                (current_total - alternative_total) * 12
+                - (withdrawal_penalty or 0), 2),
+            "ammortamento_penale_mesi": (
+                round(withdrawal_penalty
+                      / (current_total - alternative_total), 1)
+                if withdrawal_penalty
+                and current_total > alternative_total else None),
         })
         diffs = [h["differenza_eur"] for h in history
                  if h["differenza_eur"] is not None]

@@ -178,3 +178,44 @@ def test_select_catalog_links_latest_day_only():
         ("https://www.ilportaleofferte.it/x/PO_Offerte_E_PLACET_20261221.csv", "luce"),
         ("https://www.ilportaleofferte.it/x/PO_Offerte_G_MLIBERO_20261221.xml", "gas"),
     ]
+
+def test_rank_withdrawal_penalty_first_year_and_new_offer_charge():
+    offer = _offer("fissa", "fissa", prezzo=0.65, quota=54,
+                   onere_recesso_nuova_presente=True,
+                   onere_recesso_nuova_eur=90,
+                   onere_recesso_nuova_testo="onere massimo 90 euro")
+    ranked = offers.rank_offers(
+        [offer], fornitura="gas", annual_consumption=960,
+        index_mean=0.601, current_annual_total=778,
+        comune="Mozzecane", today=dt.date(2026, 12, 21),
+        withdrawal_penalty=50)
+    proposal = ranked["proposte"][0]
+    assert ranked["penali_recesso_considerate"] is True
+    assert proposal["costo_totale_annuo_eur"] == 678.0
+    assert proposal["costo_primo_anno_eur"] == 728.0
+    assert proposal["risparmio_annuo_eur"] == 100.0
+    assert proposal["risparmio_primo_anno_eur"] == 50.0
+    assert proposal["ammortamento_penale_mesi"] == 6.0
+    assert proposal["onere_recesso_nuova_eur"] == 90
+
+def test_parse_new_offer_withdrawal_from_description():
+    xml = """<ListaOfferteMercatoLibero><offerta>
+      <DettaglioOfferta><TIPO_MERCATO>01</TIPO_MERCATO>
+      <TIPO_CLIENTE>01</TIPO_CLIENTE><TIPO_OFFERTA>01</TIPO_OFFERTA>
+      <NOME_OFFERTA>Fissa Luce</NOME_OFFERTA><DURATA>24</DURATA>
+      <DESCRIZIONE>Offerta domestica. Onere di recesso anticipato:
+      importo massimo pari a 90,00 euro, riducibile in ragione della
+      perdita economica diretta.</DESCRIZIONE></DettaglioOfferta>
+      <ComponenteImpresa><TIPOLOGIA>01</TIPOLOGIA><MACROAREA>01</MACROAREA>
+      <IntervalloPrezzi><FASCIA_COMPONENTE>01</FASCIA_COMPONENTE>
+      <PREZZO>72</PREZZO><UNITA_MISURA>01</UNITA_MISURA>
+      </IntervalloPrezzi></ComponenteImpresa>
+      <ComponenteImpresa><TIPOLOGIA>01</TIPOLOGIA><MACROAREA>02</MACROAREA>
+      <IntervalloPrezzi><FASCIA_COMPONENTE>01</FASCIA_COMPONENTE>
+      <PREZZO>0.15</PREZZO><UNITA_MISURA>03</UNITA_MISURA>
+      </IntervalloPrezzi></ComponenteImpresa>
+    </offerta></ListaOfferteMercatoLibero>"""
+    parsed = offers.parse_offers(xml)
+    assert parsed[0]["onere_recesso_nuova_presente"] is True
+    assert parsed[0]["onere_recesso_nuova_eur"] == 90.0
+    assert "recesso anticipato" in parsed[0]["onere_recesso_nuova_testo"]

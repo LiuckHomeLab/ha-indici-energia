@@ -66,7 +66,7 @@ def test_card_separate_luce_gas():
     for testo in ("indici-energia-luce-card", "indici-energia-gas-card",
                   "Indici Energia · Luce", "Indici Energia · Gas",
                   "Proposte cambio offerta", "costo totale annuo",
-                  "penali o costi di recesso", "non sono considerati",
+                  "penali o costi di recesso", "inclusa solo se inserita manualmente", "onere recesso nuova offerta",
                   "Se avessi avuto una fissa", "Se fossi stato indicizzato",
                   "mostra_proposte", "preview: true"):
         assert testo in CARD, testo

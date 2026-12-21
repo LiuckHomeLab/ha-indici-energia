@@ -5,8 +5,8 @@ cataloghi giornalieri (mercato libero e PLACET): cerca gli elementi
 offerta e ne estrae i campi per sinonimi normalizzati. Un'offerta
 entra in classifica solo se prezzo/spread e quota fissa sono leggibili:
 il costo totale annuo è consumo annuo × prezzo + quota fissa × 12,
-mai il solo prezzo unitario. Penali/costi di recesso dal contratto
-attuale non sono considerati, ed è dichiarato in ogni risultato.
+mai il solo prezzo unitario. Penale del contratto attuale inclusa solo se inserita
+manualmente; onere della nuova offerta mostrato se negli Open Data.
 """
 
 from __future__ import annotations
@@ -20,8 +20,12 @@ import unicodedata
 import xml.etree.ElementTree as ET
 
 NOTE_PENALI = (
-    "Eventuali penali o costi di recesso dal contratto attuale "
-    "non sono considerati nel confronto."
+    "penali o costi di recesso dal contratto attuale inclusa solo se "
+    "inserita manualmente nelle opzioni; vuoto = non considerata."
+)
+NOTE_PENALI_NUOVE = (
+    "Onere di recesso della nuova offerta mostrato quando presente "
+    "negli Open Data; verificare sempre scheda sintetica/CTE."
 )
 
 
@@ -101,6 +105,9 @@ _SYNONYMS = {
     "cliente": ("tipo_cliente", "cliente", "segmento", "destinatari",
                 "tipologia_cliente"),
     "dual": ("dual_fuel", "dual", "offerta_dual"),
+    "penale_nuova": ("onere_recesso_anticipato", "penale_recesso",
+                     "costo_recesso", "importo_recesso",
+                     "onere_recesso", "recesso_anticipato"),
 }
 
 
@@ -158,6 +165,48 @@ def _piva(fields):
         if fields.get(key) not in (None, ""):
             return str(fields[key]).strip()
     return None
+
+
+def _withdrawal_info(fields: dict) -> dict:
+    """Onere recesso nuova offerta da campo strutturato o descrizione.
+
+    Gli Open Data lo espongono spesso solo nel testo descrittivo
+    comunicato dal venditore: si conserva un estratto fedele e si
+    estrae un massimo solo con formulazioni inequivocabili.
+    """
+    raw = _pick(fields, "penale_nuova")
+    amount = _num(raw)
+    text = str(raw or "").strip()
+    if amount is not None and 0 <= amount <= 10000:
+        return {"onere_recesso_nuova_eur": round(amount, 2),
+                "onere_recesso_nuova_testo": text or None,
+                "onere_recesso_nuova_presente": amount > 0}
+    candidates = [str(v).strip() for v in fields.values()
+                  if isinstance(v, str) and len(v.strip()) >= 40]
+    for candidate in candidates:
+        low = candidate.lower()
+        if "recesso anticipato" not in low and "penale" not in low:
+            continue
+        start = max(0, min([i for i in (low.find("recesso anticipato"),
+                                        low.find("penale")) if i >= 0]) - 80)
+        excerpt = re.sub(r"\s+", " ", candidate[start:start + 700]).strip()
+        patterns = [
+            r"(?:massimo|fino a|non (?:potr[aà]|superare))[^€0-9]{0,60}(?:€|euro)?\s*([0-9]+(?:[.,][0-9]{1,2})?)\s*(?:€|euro)",
+            r"penale(?:\s+di|\s+pari a)?\s*(?:€|euro)?\s*([0-9]+(?:[.,][0-9]{1,2})?)\s*(?:€|euro)",
+            r"([0-9]+(?:[.,][0-9]{1,2})?)\s*(?:€|euro)\s*(?:×|x|per)\s*(?:n[°ºo.]?\s*)?mesi",
+        ]
+        found = None
+        for pattern in patterns:
+            match = re.search(pattern, excerpt, re.I)
+            if match:
+                found = _num(match.group(1))
+                break
+        return {"onere_recesso_nuova_eur": found,
+                "onere_recesso_nuova_testo": excerpt,
+                "onere_recesso_nuova_presente": True}
+    return {"onere_recesso_nuova_eur": None,
+            "onere_recesso_nuova_testo": None,
+            "onere_recesso_nuova_presente": False}
 
 
 def _normalize(fields: dict, hint=None) -> dict | None:
@@ -220,6 +269,7 @@ def _normalize(fields: dict, hint=None) -> dict | None:
         "dual_fuel": mercato == "dual" or _norm(
             _pick(fields, "dual")) in (
             "1", "true", "si", "yes", "dual", "dual_fuel"),
+        **_withdrawal_info(fields),
     }
 
 
@@ -359,6 +409,7 @@ def _parse_sii_offer(elem, hint=None):
             "zone_regioni": None, "zone_province": None,
             "zone_comuni": None,
             "cliente": None, "dual_fuel": False,
+            **_withdrawal_info(fields),
         }
     offer["tipo_prezzo"] = tipo
     offer["prezzo"] = unit_price if tipo == "fissa" else None
@@ -451,6 +502,10 @@ def _placet_offer(fields, hint=None):
         "zone_comuni": _list("comune"),
         "cliente": (fields.get("tipo_cliente") or "").strip() or None,
         "dual_fuel": False,
+        # PLACET: onere recesso non ammesso/non esposto.
+        "onere_recesso_nuova_eur": None,
+        "onere_recesso_nuova_testo": None,
+        "onere_recesso_nuova_presente": False,
     }
 
 
@@ -617,7 +672,8 @@ def _zone_ok(offer, comune, cap) -> bool:
 
 def rank_offers(offers, *, fornitura, annual_consumption, index_mean,
                 current_annual_total=None, comune=None, cap=None,
-                tipo_preferito="tutte", today=None, limit=3) -> dict:
+                tipo_preferito="tutte", today=None, limit=3,
+                withdrawal_penalty=None) -> dict:
     """Classifica per costo totale annuo materia prima.
 
     Indicizzate stimate su indice medio 12 mesi + spread. Escluse e
@@ -625,6 +681,8 @@ def rank_offers(offers, *, fornitura, annual_consumption, index_mean,
     senza quota fissa leggibile (totale non calcolabile onestamente).
     """
     today = today or dt.date.today()
+    penalty = (round(float(withdrawal_penalty), 2)
+               if withdrawal_penalty is not None else None)
     base = {
         "disponibile": False,
         "motivo": None,
@@ -633,8 +691,10 @@ def rank_offers(offers, *, fornitura, annual_consumption, index_mean,
         "indice_medio_12_mesi": index_mean,
         "costo_annuo_attuale_eur": current_annual_total,
         "formula": "consumo annuo × prezzo + quota fissa × 12",
-        "penali_recesso_considerate": False,
+        "penali_recesso_considerate": penalty is not None,
+        "penale_recesso_attuale_eur": penalty,
         "nota_penali_recesso": NOTE_PENALI,
+        "nota_onere_recesso_nuove": NOTE_PENALI_NUOVE,
         "proposte": [],
         "escluse": {},
     }
@@ -707,6 +767,9 @@ def rank_offers(offers, *, fornitura, annual_consumption, index_mean,
             continue
         variable = price * annual_consumption
         total = variable + offer["quota_annua_eur"]
+        saving = (current_annual_total - total
+                  if current_annual_total is not None else None)
+        first_year = total + (penalty or 0)
         ranked.append({
             **offer,
             "prezzo_stimato": round(price, 6),
@@ -716,8 +779,15 @@ def rank_offers(offers, *, fornitura, annual_consumption, index_mean,
                 round(total - current_annual_total, 2)
                 if current_annual_total is not None else None),
             "risparmio_annuo_eur": (
-                round(current_annual_total - total, 2)
+                round(saving, 2) if saving is not None else None),
+            "penale_recesso_attuale_eur": penalty,
+            "costo_primo_anno_eur": round(first_year, 2),
+            "risparmio_primo_anno_eur": (
+                round(current_annual_total - first_year, 2)
                 if current_annual_total is not None else None),
+            "ammortamento_penale_mesi": (
+                round(penalty / (saving / 12), 1)
+                if penalty and saving and saving > 0 else None),
         })
     ranked.sort(key=lambda o: o["costo_totale_annuo_eur"])
     deduped, seen = [], set()
@@ -738,4 +808,6 @@ def rank_offers(offers, *, fornitura, annual_consumption, index_mean,
         "escluse": excluded,
         "miglior_risparmio_annuo_eur": (
             deduped[0]["risparmio_annuo_eur"] if deduped else None),
+        "miglior_risparmio_primo_anno_eur": (
+            deduped[0]["risparmio_primo_anno_eur"] if deduped else None),
     }

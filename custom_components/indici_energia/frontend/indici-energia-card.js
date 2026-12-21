@@ -1,5 +1,5 @@
 // Indici Energia card — custom:indici-energia-card, -luce-card, -gas-card
-const VERSION = "0.6.3";
+const VERSION = "0.6.4";
 const MESI = ["gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"];
 const MESI_L = ["gennaio","febbraio","marzo","aprile","maggio","giugno","luglio","agosto","settembre","ottobre","novembre","dicembre"];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -30,7 +30,7 @@ const MOTIVI = {
   nessuna_proposta_leggibile: "nessuna proposta leggibile per comune e consumi configurati",
   proposte_disattivate: "proposte disattivate nelle opzioni",
 };
-const NOTE_PENALI = "⚠ Eventuali penali o costi di recesso dal contratto attuale <b>non sono considerati</b> nel confronto. Esclusi anche oneri di rete e imposte, uguali tra offerte; sconti e condizioni da verificare prima di sottoscrivere.";
+const NOTE_PENALI = "⚠ penali o costi di recesso dal contratto attuale inclusa solo se inserita manualmente nelle opzioni (vuoto = non considerata). Onere di recesso della nuova offerta mostrato quando presente negli Open Data. Esclusi oneri di rete e imposte; verificare scheda sintetica/CTE prima di sottoscrivere.";
 
 const KIND = {
   luce: { icon: "💡", title: "Energia · Luce", index: "PUN", key: "valore_kwh",
@@ -220,6 +220,8 @@ class IndiciEnergiaCommodityCard extends HTMLElement {
             · quota ${fmt(o.quota_mese_eur, 2)} €/mese
             ${o.validita_fino ? `<br>valida fino al ${esc(o.validita_fino)}` : ""}
             ${o.codice ? `<br>cod. ${esc(o.codice)}` : ""}
+            ${o.onere_recesso_nuova_presente ? `<br>⚠ onere recesso nuova offerta${o.onere_recesso_nuova_eur != null ? `: max ${eur(o.onere_recesso_nuova_eur)}` : " presente (vedi scheda)"}` : ""}
+            ${o.penale_recesso_attuale_eur != null ? `<br>primo anno con penale attuale: <b>${eur(o.costo_primo_anno_eur)}</b> · risparmio ${eur(o.risparmio_primo_anno_eur)}${o.ammortamento_penale_mesi != null ? ` · ammortamento ${fmt(o.ammortamento_penale_mesi, 1)} mesi` : ""}` : ""}
             ${o.link ? ` · <a href="${esc(o.link)}" target="_blank" rel="noopener">scheda</a>` : ""}</div></div>
           <div class="tot"><b class="${o.risparmio_annuo_eur > 0 ? "green" : ""}">${eur(o.costo_totale_annuo_eur)}</b>
           <small>${eur(o.parte_variabile_annua_eur)} + ${eur(o.quota_annua_eur)} quota</small>

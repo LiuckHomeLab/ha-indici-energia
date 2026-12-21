@@ -49,6 +49,8 @@ from .const import (
     CONF_MONTHS,
     CONF_NOTIFY,
     CONF_ORE_CONFRONTO_AVVIO,
+    CONF_PENALE_GAS,
+    CONF_PENALE_LUCE,
     CONF_POTENZA_AVVIO,
     CONF_PREZZO_GAS,
     CONF_PREZZO_LUCE,
@@ -476,6 +478,7 @@ class IndiciCoordinator(DataUpdateCoordinator):
                 series=pun_series, value_key="valore_kwh",
                 consumption_info=luce_info,
                 current_type=cfg.get(CONF_TIPO_TARIFFA_LUCE),
+                withdrawal_penalty=cfg.get(CONF_PENALE_LUCE),
             ),
             "gas": compare.compare_offer(
                 fixed_price=cfg.get(CONF_PREZZO_GAS),
@@ -486,6 +489,7 @@ class IndiciCoordinator(DataUpdateCoordinator):
                 series=psv_series, value_key="valore_smc",
                 consumption_info=gas_info,
                 current_type=cfg.get(CONF_TIPO_TARIFFA_GAS),
+                withdrawal_penalty=cfg.get(CONF_PENALE_GAS),
             ),
         }
 
@@ -529,6 +533,8 @@ class IndiciCoordinator(DataUpdateCoordinator):
                 "luce", confronto.get("luce")),
             "attuale_gas": self._current_annual_total(
                 "gas", confronto.get("gas")),
+            "penale_luce": cfg.get(CONF_PENALE_LUCE),
+            "penale_gas": cfg.get(CONF_PENALE_GAS),
         }
         return hashlib.sha256(
             json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
@@ -606,7 +612,10 @@ class IndiciCoordinator(DataUpdateCoordinator):
                     comune=cfg.get(CONF_COMUNE), cap=cfg.get(CONF_CAP),
                     tipo_preferito=cfg.get(CONF_TIPO_PROPOSTE)
                     or DEFAULT_TIPO_PROPOSTE,
-                    today=today)
+                    today=today,
+                    withdrawal_penalty=cfg.get(
+                        CONF_PENALE_LUCE if kind == "luce"
+                        else CONF_PENALE_GAS))
                 result[kind]["consumo_annuo_fonte"] = annual_source
                 result[kind].update(
                     disponibile=False, motivo="aggiornamento_in_corso")
@@ -629,7 +638,10 @@ class IndiciCoordinator(DataUpdateCoordinator):
                 comune=cfg.get(CONF_COMUNE), cap=cfg.get(CONF_CAP),
                 tipo_preferito=cfg.get(CONF_TIPO_PROPOSTE)
                 or DEFAULT_TIPO_PROPOSTE,
-                today=today)
+                today=today,
+                withdrawal_penalty=cfg.get(
+                    CONF_PENALE_LUCE if kind == "luce"
+                    else CONF_PENALE_GAS))
             result[kind]["consumo_annuo_fonte"] = annual_source
         if not active:
             for kind in ("luce", "gas"):
@@ -668,7 +680,10 @@ class IndiciCoordinator(DataUpdateCoordinator):
                 comune=cfg.get(CONF_COMUNE), cap=cfg.get(CONF_CAP),
                 tipo_preferito=cfg.get(CONF_TIPO_PROPOSTE)
                 or DEFAULT_TIPO_PROPOSTE,
-                today=today)
+                today=today,
+                withdrawal_penalty=cfg.get(
+                    CONF_PENALE_LUCE if kind == "luce"
+                    else CONF_PENALE_GAS))
             result[kind]["consumo_annuo_fonte"] = annual_source
         result["offerte_lette"] = len(catalog)
         return result
@@ -734,8 +749,15 @@ class IndiciCoordinator(DataUpdateCoordinator):
                         f"{confronto['prezzo_alternativa']:.3f} {unit} "
                         f"contro attuale {confronto.get('tipo_attuale')} "
                         f"{confronto['prezzo_attuale']:.3f} {unit} "
-                        f"(indice {confronto['mese_indice']}). "
-                        "Penali di recesso non considerate."
+                        f"(indice {confronto['mese_indice']}). " + (
+                            f"Penale recesso attuale inclusa: "
+                            f"{confronto['penale_recesso_attuale_eur']:.2f} €; "
+                            f"risparmio primo anno "
+                            f"{confronto.get('risparmio_primo_anno_eur')} €."
+                            if confronto.get(
+                                "penale_recesso_attuale_eur") is not None
+                            else "Penale recesso attuale non inserita."
+                        )
                     ),
                 )
         self._cache["alert"] = current
@@ -745,7 +767,7 @@ class IndiciCoordinator(DataUpdateCoordinator):
         proposte_alert = self._cache.setdefault("proposte_alert", {})
         for kind in ("luce", "gas"):
             proposte = ((data.get("proposte") or {}).get(kind) or {})
-            saving = proposte.get("miglior_risparmio_annuo_eur")
+            saving = proposte.get("miglior_risparmio_primo_anno_eur")
             best = (proposte.get("proposte") or [{}])[0]
             marker = [best.get("codice"), best.get("venditore"),
                       best.get("nome")]
@@ -758,8 +780,11 @@ class IndiciCoordinator(DataUpdateCoordinator):
                         f"{kind.capitalize()}: {best.get('venditore') or ''} "
                         f"{best.get('nome') or ''} stimata "
                         f"{best.get('costo_totale_annuo_eur'):.2f} €/anno, "
-                        f"risparmio {saving:.2f} €/anno a costo totale. "
-                        "Penali di recesso non considerate."
+                        f"risparmio primo anno {saving:.2f} € "
+                        f"(penale attuale "
+                        f"{best.get('penale_recesso_attuale_eur')} €, "
+                        f"ammortamento "
+                        f"{best.get('ammortamento_penale_mesi')} mesi)."
                     ),
                 ):
                     proposte_alert[kind] = marker
