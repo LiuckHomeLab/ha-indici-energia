@@ -42,8 +42,13 @@ spread_gas: 0.06         # €/Smc sopra il PSV
 fornitore_luce: Octopus
 fornitore_gas: Duferco
 mostra_orario: true      # false nasconde la sezione orario/avvio
-# pun_orario_entity / costo_avvio_entity: entity_id alternativi
+# pun_entity / psv_entity / pun_orario_entity / costo_avvio_entity:
+#   entity_id alternativi
 ```
+
+La card compare nel selettore card con anteprima e ha un editor visivo
+per tutte le opzioni sopra (i valori predefiniti non vengono scritti
+nella configurazione).
 
 Barre mensili gialle (PUN) e blu (PSV), mese in corso tratteggiato,
 fasce F1/F2/F3, media 12 mesi, min/max, chiusura PUN stimata e

@@ -41,3 +41,22 @@ def test_nessun_default_personale_in_card():
     assert "potenza_w: 1000" not in CARD
     assert "durata_minuti: 120" not in CARD
     assert "spread_kwh: 0.02" not in CARD
+
+
+def test_editor_visivo_e_selettore():
+    # Editor getConfigElement con opzioni reali, chiavi ignote preservate
+    # (spread da config), selettore con anteprima e stub sensato.
+    assert "static getConfigElement()" in CARD
+    assert 'document.createElement("indici-energia-card-editor")' in CARD
+    assert 'customElements.define("indici-energia-card-editor"' in CARD
+    for campo in ("mostra_orario", "spread_luce", "spread_gas",
+                  "fornitore_luce", "fornitore_gas", "pun_entity",
+                  "psv_entity", "pun_orario_entity", "costo_avvio_entity"):
+        assert f'name: "{campo}"' in CARD, campo
+    assert "{ ...(config || {}) }" in CARD  # chiavi ignote preservate
+    assert "delete out[f.name]" in CARD     # vuoti/default rimossi
+    assert "preview: true" in CARD
+    assert 'name: "Indici Energia"' in CARD
+    assert "getStubConfig() { return { mostra_orario: true }; }" in CARD
+    # Registrazione selettore senza doppioni a script rieseguito.
+    assert 'customCards.some(c => c.type === "indici-energia-card")' in CARD

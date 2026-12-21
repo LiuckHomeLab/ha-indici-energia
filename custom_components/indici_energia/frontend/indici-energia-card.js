@@ -1,5 +1,5 @@
 // Indici Energia card — custom:indici-energia-card
-const VERSION = "0.5.2";
+const VERSION = "0.5.3";
 const MESI = ["gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = (v, d = 3) => v == null || isNaN(v) ? "—" : Number(v).toFixed(d).replace(".", ",");
@@ -29,7 +29,11 @@ class IndiciEnergiaCard extends HTMLElement {
   }
   set hass(hass) { this._hass = hass; this._render(); }
   getCardSize() { return this._config && this._config.mostra_orario === false ? 5 : 8; }
-  static getStubConfig() { return {}; }
+  static getConfigElement() {
+    return document.createElement("indici-energia-card-editor");
+  }
+  // Stub minimo: sensori e opzioni hanno default sensati in setConfig.
+  static getStubConfig() { return { mostra_orario: true }; }
 
   _section(title, st, key, unit, cls, partialLabel, indexName, consUnit) {
     const a = (st && st.attributes) || {};
@@ -340,14 +344,98 @@ class IndiciEnergiaCard extends HTMLElement {
     </div>`;
   }
 }
+// Editor visivo (getConfigElement): opzioni reali della card via ha-form.
+// Chiavi non gestite (es. type, grid_options, chiavi future/YAML) sono
+// preservate; valori vuoti o uguali al default vengono rimossi dalla
+// configurazione, cosi' resta pulita e il default continua ad applicarsi.
+const IE_EDITOR_SCHEMA = [
+  { name: "mostra_orario", label: "Mostra PUN orario e costo avvio",
+    default: true, selector: { boolean: {} } },
+  { name: "spread_luce", label: "Spread luce sopra il PUN (€/kWh, vuoto = non mostrato)",
+    selector: { number: { min: -1, max: 1, step: 0.001, mode: "box" } } },
+  { name: "fornitore_luce", label: "Nome fornitore luce (per lo spread)",
+    default: "Octopus", selector: { text: {} } },
+  { name: "spread_gas", label: "Spread gas sopra il PSV (€/Smc, vuoto = non mostrato)",
+    selector: { number: { min: -1, max: 1, step: 0.001, mode: "box" } } },
+  { name: "fornitore_gas", label: "Nome fornitore gas (per lo spread)",
+    default: "Duferco", selector: { text: {} } },
+  { name: "pun_entity", label: "Sensore PUN mensile",
+    default: "sensor.indici_energia_pun_mensile",
+    selector: { entity: { domain: "sensor" } } },
+  { name: "psv_entity", label: "Sensore PSV mensile",
+    default: "sensor.indici_energia_psv_mensile",
+    selector: { entity: { domain: "sensor" } } },
+  { name: "pun_orario_entity", label: "Sensore PUN orario",
+    default: "sensor.indici_energia_pun_orario",
+    selector: { entity: { domain: "sensor" } } },
+  { name: "costo_avvio_entity", label: "Sensore costo avvio elettrodomestico",
+    default: "sensor.indici_energia_costo_avvio_elettrodomestico",
+    selector: { entity: { domain: "sensor" } } },
+];
+function ieEditorData(config) {
+  const data = { ...(config || {}) };
+  for (const f of IE_EDITOR_SCHEMA)
+    if (data[f.name] === undefined && f.default !== undefined)
+      data[f.name] = f.default;
+  return data;
+}
+function ieCleanConfig(config, value) {
+  const out = { ...(config || {}) };
+  for (const f of IE_EDITOR_SCHEMA) {
+    let v = value ? value[f.name] : undefined;
+    if (v === "" || v === null || v === undefined) { delete out[f.name]; continue; }
+    if (f.selector && f.selector.number) v = Number(v);
+    if (f.default !== undefined && v === f.default) { delete out[f.name]; continue; }
+    out[f.name] = v;
+  }
+  return out;
+}
+class IndiciEnergiaCardEditor extends HTMLElement {
+  setConfig(config) {
+    const next = { ...(config || {}) };
+    // Lovelace richiama setConfig con la config appena emessa da noi:
+    // non ricostruire il form (perderebbe il focus).
+    if (this._rendered &&
+        JSON.stringify(next) === JSON.stringify(this._config)) return;
+    this._config = next;
+    this._render();
+  }
+  set hass(hass) {
+    this._hass = hass;
+    const form = this.querySelector("ha-form");
+    if (form) form.hass = hass;
+  }
+  _render() {
+    this._rendered = true;
+    this.innerHTML = `<div style="display:grid;gap:12px;padding:8px 0">
+      <div style="color:var(--secondary-text-color);font-size:.9em">Prezzi fissi, spread di confronto e costo avvio si configurano nelle opzioni dell'integrazione Indici Energia, non nella card.</div>
+    </div>`;
+    const form = document.createElement("ha-form");
+    form.hass = this._hass;
+    form.data = ieEditorData(this._config);
+    form.schema = IE_EDITOR_SCHEMA;
+    form.computeLabel = field => field.label || field.name;
+    form.addEventListener("value-changed", ev => {
+      const config = ieCleanConfig(this._config, ev.detail.value);
+      this._config = config;
+      this.dispatchEvent(new CustomEvent("config-changed", {
+        detail: { config }, bubbles: true, composed: true,
+      }));
+    });
+    this.firstElementChild.appendChild(form);
+  }
+}
+if (!customElements.get("indici-energia-card-editor"))
+  customElements.define("indici-energia-card-editor", IndiciEnergiaCardEditor);
 if (!customElements.get("indici-energia-card"))
   customElements.define("indici-energia-card", IndiciEnergiaCard);
 
 window.customCards = window.customCards || [];
-window.customCards.push({
-  type: "indici-energia-card",
-  name: "Indici Energia",
-  description: "PUN/PSV mensili, PUN orario e costo avvio elettrodomestico",
-  preview: false,
-});
+if (!window.customCards.some(c => c.type === "indici-energia-card"))
+  window.customCards.push({
+    type: "indici-energia-card",
+    name: "Indici Energia",
+    description: "PUN e PSV mensili, PUN orario, confronto fissa/indicizzata e costo avvio elettrodomestico.",
+    preview: true,
+  });
 console.info(`Indici Energia card ${VERSION}`);
