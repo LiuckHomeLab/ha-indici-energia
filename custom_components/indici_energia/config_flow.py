@@ -10,6 +10,10 @@ from homeassistant.helpers import selector
 from .compare import merge_config
 from .const import (
     CONF_ANTICIPO_SCADENZA,
+    CONF_CAP,
+    CONF_COMUNE,
+    CONF_CONSUMO_ANNUO_GAS,
+    CONF_CONSUMO_ANNUO_LUCE,
     CONF_CONSUMO_GAS,
     CONF_CONSUMO_GAS_ENTITY,
     CONF_CONSUMO_LUCE,
@@ -25,16 +29,28 @@ from .const import (
     CONF_QUOTA_IND_GAS,
     CONF_QUOTA_IND_LUCE,
     CONF_QUOTA_LUCE,
+    CONF_PROPOSTE_ATTIVE,
+    CONF_SCADENZA_ALT_GAS,
+    CONF_SCADENZA_ALT_LUCE,
     CONF_SCADENZA_GAS,
     CONF_SCADENZA_LUCE,
+    CONF_SOGLIA_PROPOSTE,
     CONF_SPREAD_GAS,
     CONF_SPREAD_LUCE,
+    CONF_TIPO_PROPOSTE,
+    CONF_TIPO_TARIFFA_GAS,
     CONF_TIPO_TARIFFA_LUCE,
     DEFAULT_ANTICIPO_SCADENZA,
+    DEFAULT_PROPOSTE_ATTIVE,
+    DEFAULT_SOGLIA_PROPOSTE,
+    DEFAULT_TIPO_PROPOSTE,
     DEFAULT_ORE_CONFRONTO_AVVIO,
     DEFAULT_MONTHS,
     DOMAIN,
     MONTH_CHOICES,
+    PROPOSTE_FISSE,
+    PROPOSTE_INDICIZZATE,
+    PROPOSTE_TUTTE,
     TARIFFA_FISSA,
     TARIFFA_INDICIZZATA,
     OPTIONAL_KEYS,
@@ -49,6 +65,18 @@ _NUM = lambda unit, step="any", maxv=10: selector.NumberSelector(
 )
 _ENTITY = lambda: selector.EntitySelector(
     selector.EntitySelectorConfig(domain="sensor")
+)
+_TIPO = lambda index_name: selector.SelectSelector(
+    selector.SelectSelectorConfig(
+        options=[
+            selector.SelectOptionDict(value=TARIFFA_FISSA, label="Fissa"),
+            selector.SelectOptionDict(
+                value=TARIFFA_INDICIZZATA,
+                label=f"Indicizzata ({index_name} + spread)",
+            ),
+        ],
+        mode=selector.SelectSelectorMode.DROPDOWN,
+    )
 )
 
 
@@ -97,6 +125,8 @@ def _schema(current: dict) -> vol.Schema:
                 mode=selector.SelectSelectorMode.DROPDOWN,
             )
         )),
+        (CONF_SCADENZA_ALT_LUCE, selector.DateSelector()),
+        (CONF_CONSUMO_ANNUO_LUCE, _NUM("kWh/anno", "any", 100000)),
         (CONF_POTENZA_AVVIO, _NUM("W", "any", 20000)),
         (CONF_DURATA_AVVIO, _NUM("minuti", "any", 1440)),
         (CONF_PREZZO_GAS, _NUM("€/Smc", "any", 5)),
@@ -106,6 +136,11 @@ def _schema(current: dict) -> vol.Schema:
         (CONF_CONSUMO_GAS_ENTITY, _ENTITY()),
         (CONF_CONSUMO_GAS, _NUM("Smc/mese", "any", 5000)),
         (CONF_SPREAD_GAS, _NUM("€/Smc", "any", 1)),
+        (CONF_TIPO_TARIFFA_GAS, _TIPO("PSV")),
+        (CONF_SCADENZA_ALT_GAS, selector.DateSelector()),
+        (CONF_CONSUMO_ANNUO_GAS, _NUM("Smc/anno", "any", 50000)),
+        (CONF_COMUNE, selector.TextSelector()),
+        (CONF_CAP, selector.TextSelector()),
         (CONF_NOTIFY, selector.TextSelector()),
     ]:
         marker, s = opt(key, sel)
@@ -116,6 +151,28 @@ def _schema(current: dict) -> vol.Schema:
             CONF_ORE_CONFRONTO_AVVIO, DEFAULT_ORE_CONFRONTO_AVVIO
         ),
     )] = _NUM("ore", 1, 48)
+    fields[vol.Required(
+        CONF_PROPOSTE_ATTIVE,
+        default=current.get(CONF_PROPOSTE_ATTIVE, DEFAULT_PROPOSTE_ATTIVE),
+    )] = selector.BooleanSelector()
+    fields[vol.Required(
+        CONF_TIPO_PROPOSTE,
+        default=current.get(CONF_TIPO_PROPOSTE) or DEFAULT_TIPO_PROPOSTE,
+    )] = selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=[
+                selector.SelectOptionDict(value=PROPOSTE_TUTTE, label="Tutte"),
+                selector.SelectOptionDict(value=PROPOSTE_FISSE, label="Solo fisse"),
+                selector.SelectOptionDict(
+                    value=PROPOSTE_INDICIZZATE, label="Solo indicizzate"),
+            ],
+            mode=selector.SelectSelectorMode.DROPDOWN,
+        )
+    )
+    fields[vol.Required(
+        CONF_SOGLIA_PROPOSTE,
+        default=current.get(CONF_SOGLIA_PROPOSTE, DEFAULT_SOGLIA_PROPOSTE),
+    )] = _NUM("€/anno", "any", 10000)
     fields[vol.Required(
         CONF_ANTICIPO_SCADENZA,
         default=current.get(CONF_ANTICIPO_SCADENZA, DEFAULT_ANTICIPO_SCADENZA),
@@ -137,6 +194,16 @@ def _clean(user_input: dict) -> dict:
         CONF_ANTICIPO_SCADENZA: int(
             anticipo if anticipo is not None else DEFAULT_ANTICIPO_SCADENZA
         ),
+        CONF_PROPOSTE_ATTIVE: bool(user_input.get(
+            CONF_PROPOSTE_ATTIVE, DEFAULT_PROPOSTE_ATTIVE)),
+        CONF_TIPO_PROPOSTE: user_input.get(CONF_TIPO_PROPOSTE)
+            if user_input.get(CONF_TIPO_PROPOSTE) in (
+                PROPOSTE_TUTTE, PROPOSTE_FISSE, PROPOSTE_INDICIZZATE)
+            else DEFAULT_TIPO_PROPOSTE,
+        CONF_SOGLIA_PROPOSTE: max(0.0, float(
+            user_input.get(CONF_SOGLIA_PROPOSTE)
+            if user_input.get(CONF_SOGLIA_PROPOSTE) is not None
+            else DEFAULT_SOGLIA_PROPOSTE)),
     }
     for key in OPTIONAL_KEYS:
         value = user_input.get(key)

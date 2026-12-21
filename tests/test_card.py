@@ -25,13 +25,11 @@ def test_sezione_orario_avvio():
     assert "sensor.indici_energia_pun_orario" in CARD
     assert ("sensor.indici_energia_costo_avvio_elettrodomestico"
             in CARD)
-    for testo in ("PUN orario", "domani: ", "non ancora pubblicato",
+    for testo in ("PUN orario", "Domani:", "non ancora pubblicato",
                   "Costo avvio elettrodomestico", "Ora migliore",
                   "Risparmio stimato", "qualsiasi ora",
-                  "dati orari non disponibili",
-                  "Costo avvio non disponibile",
-                  "potenza_o_durata_non_configurata",
-                  "dati_orari_mancanti", "mostra_orario"):
+                  "Prezzi orari GME non disponibili",
+                  "Non disponibile:", "mostra_orario"):
         assert testo in CARD, testo
 
 
@@ -44,19 +42,35 @@ def test_nessun_default_personale_in_card():
 
 
 def test_editor_visivo_e_selettore():
-    # Editor getConfigElement con opzioni reali, chiavi ignote preservate
-    # (spread da config), selettore con anteprima e stub sensato.
+    # Editor separati Luce/Gas (+ legacy), chiavi ignote preservate,
+    # vuoti/default rimossi, selettore con anteprima.
     assert "static getConfigElement()" in CARD
-    assert 'document.createElement("indici-energia-card-editor")' in CARD
-    assert 'customElements.define("indici-energia-card-editor"' in CARD
-    for campo in ("mostra_orario", "spread_luce", "spread_gas",
-                  "fornitore_luce", "fornitore_gas", "pun_entity",
-                  "psv_entity", "pun_orario_entity", "costo_avvio_entity"):
+    for editor in ("indici-energia-luce-card-editor",
+                   "indici-energia-gas-card-editor",
+                   "indici-energia-card-editor"):
+        assert f'document.createElement("{editor}")' in CARD, editor
+    assert "customElements.get(tag)" in CARD
+    for campo in ("mostra_orario", "mostra_proposte", "mostra_storico",
+                  "pun_entity", "psv_entity", "pun_orario_entity",
+                  "costo_avvio_entity"):
         assert f'name: "{campo}"' in CARD, campo
-    assert "{ ...(config || {}) }" in CARD  # chiavi ignote preservate
-    assert "delete out[f.name]" in CARD     # vuoti/default rimossi
+    assert "{ ...(this._config || {}) }" in CARD
+    assert "delete config[f.name]" in CARD
     assert "preview: true" in CARD
-    assert 'name: "Indici Energia"' in CARD
+    assert 'name: "Indici Energia · Luce"' in CARD
+    assert 'name: "Indici Energia · Gas"' in CARD
     assert "getStubConfig() { return { mostra_orario: true }; }" in CARD
-    # Registrazione selettore senza doppioni a script rieseguito.
-    assert 'customCards.some(c => c.type === "indici-energia-card")' in CARD
+    assert "window.customCards.some(c => c.type === card.type)" in CARD
+
+def test_card_separate_luce_gas():
+    for testo in ("indici-energia-luce-card", "indici-energia-gas-card",
+                  "Indici Energia · Luce", "Indici Energia · Gas",
+                  "Proposte cambio offerta", "costo totale annuo",
+                  "penali o costi di recesso", "non sono considerati",
+                  "Se avessi avuto una fissa", "Se fossi stato indicizzato",
+                  "mostra_proposte", "preview: true"):
+        assert testo in CARD, testo
+    # Nessun fornitore personale hardcoded come default.
+    assert 'fornitore_luce: "Octopus"' not in CARD
+    assert 'default: "Octopus"' not in CARD
+    assert 'default: "Duferco"' not in CARD

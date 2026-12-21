@@ -145,3 +145,37 @@ def test_version_alignment():
                  "translations/en.json"):
         json.loads((root / "custom_components/indici_energia" / name)
                    .read_text())
+
+def test_compare_bidirectional_gas_indexed_to_fixed():
+    serie = [{"mese": f"2026-{m:02d}", "valore_smc": 0.60, "parziale": False}
+             for m in range(1, 12)] + [
+        {"mese": "2026-12", "valore_smc": 0.964, "parziale": False}]
+    c = compare.compare_offer(
+        fixed_price=0.65, fixed_fee=4.5, indexed_fee=4.5, spread=0.045,
+        consumption=80, series=serie, value_key="valore_smc",
+        current_type="indicizzata")
+    assert c["tipo_attuale"] == "indicizzata"
+    assert c["tipo_alternativa"] == "fissa"
+    assert abs(c["prezzo_attuale"] - 1.009) < 1e-9
+    assert c["conviene_valutare_cambio"] is True
+    assert c["risparmio_cambio_mese_eur"] > 0
+    assert c["pareggio_prezzo_fisso"] == 1.009
+    assert len(c["storico_confronto"]) == 6
+    assert c["penali_recesso_considerate"] is False
+    assert "penali" in c["nota_penali_recesso"]
+
+def test_compare_total_cost_not_unit_price():
+    # Alternativa indicizzata con prezzo unitario più basso ma quota
+    # alta: a costo totale non conviene.
+    c = compare.compare_offer(
+        fixed_price=0.20, fixed_fee=0, indexed_fee=50, spread=0.0,
+        consumption=100, series=SERIE, value_key="valore_kwh",
+        current_type="fissa")
+    # Ultimo chiuso 0,22 > 0,20: usa serie con indice basso.
+    serie = [{"mese": "2026-12", "valore_kwh": 0.10, "parziale": False}]
+    c = compare.compare_offer(
+        fixed_price=0.20, fixed_fee=0, indexed_fee=50, spread=0.0,
+        consumption=100, series=serie, value_key="valore_kwh",
+        current_type="fissa")
+    assert c["prezzo_alternativa"] < c["prezzo_attuale"]
+    assert c["conviene_valutare_cambio"] is False

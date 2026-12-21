@@ -14,6 +14,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from . import compare
 from .const import (
     CONF_ANTICIPO_SCADENZA,
+    CONF_SOGLIA_PROPOSTE,
+    DEFAULT_SOGLIA_PROPOSTE,
     CONF_SCADENZA_GAS,
     CONF_SCADENZA_LUCE,
     DEFAULT_ANTICIPO_SCADENZA,
@@ -63,21 +65,34 @@ class CambioOffertaSensor(CoordinatorEntity, BinarySensorEntity):
         )
 
     @property
+    def _proposte(self):
+        return ((self.coordinator.data or {}).get("proposte") or {}).get(
+            self._kind) or {}
+
+    @property
     def available(self) -> bool:
-        # Confronto dichiarato non disponibile (prezzo/spread mancanti):
-        # binary unavailable, motivo negli attributi del sensore indice.
-        return bool(self._confronto and self._confronto.get("disponibile"))
+        # Disponibile se il confronto manuale è calcolabile oppure se
+        # le proposte ARERA sono state classificate.
+        return bool(
+            (self._confronto and self._confronto.get("disponibile"))
+            or self._proposte.get("disponibile")
+        )
 
     @property
     def is_on(self) -> bool:
+        soglia = self.coordinator.config.get(CONF_SOGLIA_PROPOSTE)
+        soglia = DEFAULT_SOGLIA_PROPOSTE if soglia is None else float(soglia)
+        saving = self._proposte.get("miglior_risparmio_annuo_eur")
         return bool(
-            self._confronto
-            and self._confronto.get("conviene_valutare_cambio")
+            (self._confronto
+             and self._confronto.get("conviene_valutare_cambio"))
+            or (saving is not None and saving > soglia)
         )
 
     @property
     def extra_state_attributes(self) -> dict:
-        return dict(self._confronto or {})
+        return {**dict(self._confronto or {}),
+                "proposte_arera": self._proposte}
 
 
 class ScadenzaSensor(CoordinatorEntity, BinarySensorEntity):

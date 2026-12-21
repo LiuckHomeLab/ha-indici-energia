@@ -140,6 +140,14 @@ def resolve_consumption(*, entity_value, entity_id, manual, unit) -> dict:
     }
 
 
+def _tariff_price(tipo, index_value, fixed_price, spread):
+    if tipo == "fissa":
+        return fixed_price
+    if tipo == "indicizzata" and index_value is not None and spread is not None:
+        return index_value + spread
+    return None
+
+
 def compare_offer(
     *,
     fixed_price: float | None,
@@ -150,16 +158,17 @@ def compare_offer(
     series: list[dict],
     value_key: str,
     consumption_info: dict | None = None,
+    current_type: str | None = None,
 ) -> dict:
-    """Confronto prezzo fisso utente vs indicizzato (indice+spread).
+    """Confronto bidirezionale tariffa attuale vs alternativa opposta.
 
-    Usa l'ultimo mese chiuso: un mese parziale/stimato non deve far
-    scattare l'alert cambio offerta. `risparmio_mese_eur` positivo =
-    l'indicizzato costa meno al consumo dichiarato. Se manca prezzo
-    fisso, spread o mese chiuso il confronto è dichiarato non
-    disponibile con motivo, senza valori inventati. La proiezione
-    annua è ultimo mese chiuso x 12 (etichettata: non tiene conto
-    della stagionalità, specie gas).
+    ``prezzo_*`` è sempre il prezzo fisso (attuale se la tariffa è
+    fissa, alternativa da valutare se è indicizzata); ``spread_*`` è
+    sempre lo spread indicizzato (alternativo nel primo caso, attuale
+    nel secondo). Le quote seguono lo stesso criterio. Il verdetto usa
+    il costo totale dell'ultimo mese chiuso (prezzo × consumo + quota),
+    non il solo prezzo unitario. Senza consumo dichiarato resta la
+    differenza unitaria, senza costi inventati.
     """
     info = consumption_info or {
         "consumo_mese": consumption,
@@ -170,55 +179,170 @@ def compare_offer(
         ),
         "sensore_consumo_non_disponibile": False,
     }
+    tariff = resolve_tariff(current_type, fixed_price, spread)
+    tipo_attuale = tariff["tipo"]
+    if tipo_attuale is None and not current_type and fixed_price is not None:
+        # Compatibilità: prima della v3 prezzo+spread significavano
+        # sempre "fissa attuale vs indicizzata da valutare".
+        tipo_attuale = "fissa"
+        tariff = {"tipo": tipo_attuale,
+                  "fonte": "compatibilita_fissa_attuale", "motivo": None}
+    tipo_alternativa = (
+        "indicizzata" if tipo_attuale == "fissa"
+        else "fissa" if tipo_attuale == "indicizzata" else None
+    )
     closed = closed_months(series)
     motivo = None
-    if fixed_price is None:
-        motivo = "prezzo_fisso_non_configurato"
+    if tipo_attuale is None:
+        motivo = tariff["motivo"] or "tipo_tariffa_non_configurato"
+    elif fixed_price is None:
+        motivo = (
+            "prezzo_fisso_alternativo_non_configurato"
+            if current_type == "indicizzata"
+            else "prezzo_fisso_non_configurato"
+        )
     elif spread is None:
-        motivo = "spread_non_configurato"
+        motivo = (
+            "spread_alternativo_non_configurato"
+            if current_type == "fissa"
+            else "spread_non_configurato"
+        )
     elif not closed:
         motivo = "indice_mese_chiuso_non_disponibile"
+    base = {
+        "tipo_attuale": tipo_attuale,
+        "tipo_tariffa_fonte": tariff["fonte"],
+        "tipo_alternativa": tipo_alternativa,
+        "prezzo_fisso": fixed_price,
+        "spread_tipico": spread,
+        "spread": spread,
+        "conviene_valutare_cambio": False,
+        "penali_recesso_considerate": False,
+        "nota_penali_recesso": (
+            "Eventuali penali o costi di recesso dal contratto attuale "
+            "non sono considerati nel confronto."
+        ),
+        **info,
+    }
     if motivo:
-        return {
-            "disponibile": False,
-            "motivo": motivo,
-            "prezzo_fisso": fixed_price,
-            "spread_tipico": spread,
-            "conviene_valutare_cambio": False,
-            **info,
-        }
+        return {"disponibile": False, "motivo": motivo, **base}
+
     index_month = closed[-1]
-    indexed_price = index_month[value_key] + spread
+    index_value = index_month[value_key]
+    indexed_price = index_value + spread
     fee_fixed = fixed_fee or 0.0
     fee_indexed = fee_fixed if indexed_fee is None else indexed_fee
+    current_price = _tariff_price(
+        tipo_attuale, index_value, fixed_price, spread)
+    alternative_price = _tariff_price(
+        tipo_alternativa, index_value, fixed_price, spread)
+    current_fee = fee_fixed if tipo_attuale == "fissa" else fee_indexed
+    alternative_fee = fee_indexed if tipo_attuale == "fissa" else fee_fixed
+
+    def monthly(tipo, index):
+        price = _tariff_price(tipo, index, fixed_price, spread)
+        fee = fee_fixed if tipo == "fissa" else fee_indexed
+        if price is None or consumption is None:
+            return price, None
+        return price, price * consumption + fee
+
+    history = []
+    for item in closed[-6:]:
+        cur_price, cur_cost = monthly(tipo_attuale, item[value_key])
+        alt_price, alt_cost = monthly(tipo_alternativa, item[value_key])
+        history.append({
+            "mese": item["mese"],
+            "indice": item[value_key],
+            "prezzo_attuale": round(cur_price, 6),
+            "prezzo_alternativa": round(alt_price, 6),
+            "costo_attuale_eur": (
+                round(cur_cost, 2) if cur_cost is not None else None),
+            "costo_alternativa_eur": (
+                round(alt_cost, 2) if alt_cost is not None else None),
+            "differenza_eur": (
+                round(alt_cost - cur_cost, 2)
+                if cur_cost is not None and alt_cost is not None else None),
+        })
+    stats = series_stats(series, value_key)
+    mean12 = stats.get("media_12_mesi")
     result = {
+        **base,
         "disponibile": True,
         "motivo": None,
         "mese_indice": index_month["mese"],
-        "indice": index_month[value_key],
-        "spread_tipico": spread,
+        "indice": index_value,
+        "indice_media_12_mesi": mean12,
         "prezzo_indicizzato": round(indexed_price, 6),
-        "prezzo_fisso": fixed_price,
+        "prezzo_attuale": round(current_price, 6),
+        "prezzo_alternativa": round(alternative_price, 6),
         "differenza_unitaria": round(fixed_price - indexed_price, 6),
+        "differenza_unitaria_alternativa": round(
+            alternative_price - current_price, 6),
         "quota_fissa": fee_fixed,
         "quota_indicizzata": fee_indexed,
-        "conviene_valutare_cambio": indexed_price < fixed_price,
+        "quota_attuale": current_fee,
+        "quota_alternativa": alternative_fee,
         "base_annuo": "ultimo_mese_chiuso_x12",
-        **info,
+        "storico_confronto": history,
     }
+    # Pareggio: indice al quale i costi totali si equivalgono, quote
+    # incluse. Senza consumo le quote non sono ripartibili: pareggio
+    # sul solo prezzo unitario, dichiarato.
+    fee_delta = (fee_fixed - fee_indexed) / consumption \
+        if consumption else 0.0
+    result["pareggio_indice"] = round(
+        fixed_price - spread + fee_delta, 6)
+    result["pareggio_prezzo_fisso"] = round(
+        index_value + spread - fee_delta, 6)
+    if mean12 is not None:
+        result["pareggio_prezzo_fisso_media_12_mesi"] = round(
+            mean12 + spread - fee_delta, 6)
+        result["prezzo_indicizzato_media_12_mesi"] = round(
+            mean12 + spread, 6)
     if consumption is not None:
         fixed_total = fixed_price * consumption + fee_fixed
         indexed_total = indexed_price * consumption + fee_indexed
-        result["costo_mese_fisso_eur"] = round(fixed_total, 2)
-        result["costo_mese_indicizzato_eur"] = round(indexed_total, 2)
-        result["risparmio_mese_eur"] = round(fixed_total - indexed_total, 2)
-        result["costo_annuo_fisso_eur"] = round(fixed_total * 12, 2)
-        result["costo_annuo_indicizzato_eur"] = round(indexed_total * 12, 2)
-        result["risparmio_annuo_eur"] = round(
-            (fixed_total - indexed_total) * 12, 2
-        )
+        current_total = (
+            fixed_total if tipo_attuale == "fissa" else indexed_total)
+        alternative_total = (
+            indexed_total if tipo_attuale == "fissa" else fixed_total)
+        result.update({
+            "costo_mese_fisso_eur": round(fixed_total, 2),
+            "costo_mese_indicizzato_eur": round(indexed_total, 2),
+            "costo_mese_attuale_eur": round(current_total, 2),
+            "costo_mese_alternativa_eur": round(alternative_total, 2),
+            # Legacy: positivo = indicizzato costa meno del fisso.
+            "risparmio_mese_eur": round(fixed_total - indexed_total, 2),
+            "risparmio_cambio_mese_eur": round(
+                current_total - alternative_total, 2),
+            "costo_annuo_fisso_eur": round(fixed_total * 12, 2),
+            "costo_annuo_indicizzato_eur": round(indexed_total * 12, 2),
+            "costo_annuo_attuale_eur": round(current_total * 12, 2),
+            "costo_annuo_alternativa_eur": round(alternative_total * 12, 2),
+            "risparmio_annuo_eur": round(
+                (fixed_total - indexed_total) * 12, 2),
+            "risparmio_cambio_annuo_eur": round(
+                (current_total - alternative_total) * 12, 2),
+            "conviene_valutare_cambio": alternative_total < current_total,
+        })
+        diffs = [h["differenza_eur"] for h in history
+                 if h["differenza_eur"] is not None]
+        if diffs:
+            result["storico_differenza_totale_eur"] = round(sum(diffs), 2)
+            result["storico_mesi"] = len(diffs)
+    else:
+        result["conviene_valutare_cambio"] = (
+            alternative_price < current_price)
     return result
 
+
+def annual_total(price, monthly_fee, annual_consumption):
+    """Costo annuo materia prima: consumo × prezzo + quota × 12."""
+    if price is None or annual_consumption is None:
+        return None
+    return round(
+        float(price) * float(annual_consumption)
+        + float(monthly_fee or 0) * 12, 2)
 
 def resolve_tariff(tipo, fixed_price, spread) -> dict:
     """Tipo tariffa luce per il costo avvio, senza default personali.

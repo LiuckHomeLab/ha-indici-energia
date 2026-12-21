@@ -9,8 +9,13 @@ dopo ogni blocco, così un'interruzione non fa ripartire da zero.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import io
+import json
 import logging
+import re
 import time
+import zipfile
 
 import aiohttp
 
@@ -26,11 +31,16 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from . import compare, sources
+from . import compare, offers, sources
 from .const import (
     AMECONVIENE_URL,
     ARERA_URL,
     CONF_ANTICIPO_SCADENZA,
+    ARERA_OFFERTE_URL,
+    CONF_CAP,
+    CONF_COMUNE,
+    CONF_CONSUMO_ANNUO_GAS,
+    CONF_CONSUMO_ANNUO_LUCE,
     CONF_CONSUMO_GAS,
     CONF_CONSUMO_GAS_ENTITY,
     CONF_CONSUMO_LUCE,
@@ -46,14 +56,23 @@ from .const import (
     CONF_QUOTA_IND_GAS,
     CONF_QUOTA_IND_LUCE,
     CONF_QUOTA_LUCE,
+    CONF_PROPOSTE_ATTIVE,
+    CONF_SCADENZA_ALT_GAS,
+    CONF_SCADENZA_ALT_LUCE,
     CONF_SCADENZA_GAS,
     CONF_SCADENZA_LUCE,
     CONF_SPREAD_GAS,
     CONF_SPREAD_LUCE,
+    CONF_SOGLIA_PROPOSTE,
+    CONF_TIPO_PROPOSTE,
+    CONF_TIPO_TARIFFA_GAS,
     CONF_TIPO_TARIFFA_LUCE,
     DEFAULT_ANTICIPO_SCADENZA,
     DEFAULT_ORE_CONFRONTO_AVVIO,
     DEFAULT_MONTHS,
+    DEFAULT_PROPOSTE_ATTIVE,
+    DEFAULT_SOGLIA_PROPOSTE,
+    DEFAULT_TIPO_PROPOSTE,
     DOMAIN,
     GME_HEADERS,
     GME_URL,
@@ -300,6 +319,9 @@ class IndiciCoordinator(DataUpdateCoordinator):
             )
             data["scadenze"] = self._scadenze(today)
             data["avvio"] = self.costo_avvio(hourly=hourly)
+            data["proposte"] = await self._proposte(
+                data["confronto"], today, cached=data.get("proposte"))
+            self._attach_proposte(data)
             await self._notify_alerts(data)
             self._cache["last"] = data
             self._cache["pun_orario"] = hourly
@@ -364,6 +386,10 @@ class IndiciCoordinator(DataUpdateCoordinator):
             "scadenze": self._scadenze(today),
             "avvio": self.costo_avvio(hourly=hourly),
         }
+        data["proposte"] = await self._proposte(
+            data["confronto"], today,
+            cached=last.get("proposte") if isinstance(last, dict) else None)
+        self._attach_proposte(data)
         await self._notify_alerts(data)
         self._cache["last"] = data
         await self._store.async_save(self._cache)
@@ -444,6 +470,7 @@ class IndiciCoordinator(DataUpdateCoordinator):
                 consumption=luce_info["consumo_mese"],
                 series=pun_series, value_key="valore_kwh",
                 consumption_info=luce_info,
+                current_type=cfg.get(CONF_TIPO_TARIFFA_LUCE),
             ),
             "gas": compare.compare_offer(
                 fixed_price=cfg.get(CONF_PREZZO_GAS),
@@ -453,8 +480,185 @@ class IndiciCoordinator(DataUpdateCoordinator):
                 consumption=gas_info["consumo_mese"],
                 series=psv_series, value_key="valore_smc",
                 consumption_info=gas_info,
+                current_type=cfg.get(CONF_TIPO_TARIFFA_GAS),
             ),
         }
+
+    def _annual_consumption(self, kind, confronto):
+        explicit = self.config.get(
+            CONF_CONSUMO_ANNUO_LUCE if kind == "luce"
+            else CONF_CONSUMO_ANNUO_GAS)
+        if explicit:
+            return float(explicit), "configurato_annuo"
+        monthly = (confronto or {}).get("consumo_mese")
+        if monthly:
+            return float(monthly) * 12, "mensile_x12"
+        return None, None
+
+    def _current_annual_total(self, kind, confronto):
+        if not confronto or not confronto.get("disponibile"):
+            return None
+        annual, _ = self._annual_consumption(kind, confronto)
+        if not annual:
+            return None
+        if confronto.get("tipo_attuale") == "fissa":
+            price = confronto.get("prezzo_fisso")
+        else:
+            price = confronto.get("prezzo_indicizzato_media_12_mesi")
+        return compare.annual_total(
+            price, confronto.get("quota_attuale"), annual)
+
+    def _proposte_fingerprint(self, confronto):
+        cfg = self.config
+        payload = {
+            "comune": cfg.get(CONF_COMUNE), "cap": cfg.get(CONF_CAP),
+            "tipo": cfg.get(CONF_TIPO_PROPOSTE),
+            "annuo_luce": self._annual_consumption(
+                "luce", confronto.get("luce"))[0],
+            "annuo_gas": self._annual_consumption(
+                "gas", confronto.get("gas"))[0],
+            "attuale_luce": self._current_annual_total(
+                "luce", confronto.get("luce")),
+            "attuale_gas": self._current_annual_total(
+                "gas", confronto.get("gas")),
+        }
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
+
+    async def _fetch_offer_catalogs(self):
+        """Scarica i cataloghi Open Data linkati dalla pagina ufficiale.
+
+        Solo link XML/ZIP della pagina Open Data Portale Offerte;
+        dimensione e numero file limitati. Se la pagina non espone
+        link diretti, errore dichiarato (mai scraping inventato).
+        """
+        from urllib.parse import urljoin
+
+        page = await self._fetch(ARERA_OFFERTE_URL)
+        html = page.decode("utf-8", "ignore")
+        links = []
+        for href in re.findall(r'href=["\']([^"\']+)["\']', html, re.I):
+            low = href.lower()
+            # URL CMS a hash: nessun nome parlante, contano estensione
+            # e contesto pagina Open Data. PDF tecnici esclusi.
+            if any(low.split("?")[0].endswith(ext)
+                   for ext in (".xml", ".zip", ".csv")):
+                url = urljoin(ARERA_OFFERTE_URL, href)
+                if url not in links:
+                    links.append(url)
+        if not links:
+            raise ValueError(
+                "nessun catalogo XML/ZIP linkato dalla pagina Open Data")
+        parsed = []
+        for url in links[:6]:
+            payload = await self._fetch(url)
+            if len(payload) > 40 * 1024 * 1024:
+                _LOGGER.warning("Catalogo offerte troppo grande: %s", url)
+                continue
+            hint = "gas" if "gas" in url.lower() else \
+                "luce" if any(k in url.lower()
+                              for k in ("luce", "elettr")) else None
+            if payload[:2] == b"PK":
+                with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+                    for name in archive.namelist():
+                        if name.lower().endswith((".xml", ".json", ".csv")):
+                            parsed.extend(await self.hass.async_add_executor_job(
+                                offers.parse_offers,
+                                archive.read(name), hint))
+            else:
+                parsed.extend(await self.hass.async_add_executor_job(
+                    offers.parse_offers, payload, hint))
+        if not parsed:
+            raise ValueError("cataloghi offerte non leggibili")
+        # Nel XML mercato libero il nome venditore manca: join col
+        # CSV PLACET sulla P.IVA quando disponibile.
+        names = {o["partita_iva"]: o["venditore"] for o in parsed
+                 if o.get("partita_iva") and o.get("venditore")
+                 and not o["venditore"].startswith("P.IVA")}
+        for offer in parsed:
+            if offer.get("partita_iva") in names:
+                offer["venditore"] = names[offer["partita_iva"]]
+        return parsed
+
+    async def _proposte(self, confronto, today, cached=None):
+        cfg = self.config
+        active = cfg.get(CONF_PROPOSTE_ATTIVE, DEFAULT_PROPOSTE_ATTIVE)
+        fingerprint = self._proposte_fingerprint(confronto)
+        if cached and cached.get("aggiornato") == today.isoformat() \
+                and cached.get("fingerprint") == fingerprint \
+                and not cached.get("errore"):
+            return cached
+        result = {
+            "aggiornato": today.isoformat(),
+            "fingerprint": fingerprint,
+            "fonte": "Open Data Portale Offerte (ARERA/Acquirente Unico)",
+            "errore": None,
+        }
+        for kind in ("luce", "gas"):
+            annual, annual_source = self._annual_consumption(
+                kind, confronto.get(kind))
+            result[kind] = offers.rank_offers(
+                [], fornitura=kind, annual_consumption=annual,
+                index_mean=(confronto.get(kind) or {}).get(
+                    "indice_media_12_mesi"),
+                current_annual_total=self._current_annual_total(
+                    kind, confronto.get(kind)),
+                comune=cfg.get(CONF_COMUNE), cap=cfg.get(CONF_CAP),
+                tipo_preferito=cfg.get(CONF_TIPO_PROPOSTE)
+                or DEFAULT_TIPO_PROPOSTE,
+                today=today)
+            result[kind]["consumo_annuo_fonte"] = annual_source
+        if not active:
+            for kind in ("luce", "gas"):
+                result[kind].update(
+                    disponibile=False, motivo="proposte_disattivate")
+            return result
+        if not (cfg.get(CONF_COMUNE) or cfg.get(CONF_CAP)):
+            return result
+        try:
+            catalog = await self._fetch_offer_catalogs()
+        except Exception as err:  # noqa: BLE001 - proposte opzionali
+            detail = f"{type(err).__name__}: {err}"
+            _LOGGER.warning("Proposte ARERA non disponibili: %s", detail)
+            if cached and cached.get("luce"):
+                cached = dict(cached)
+                cached["errore"] = detail
+                return cached
+            result["errore"] = detail
+            for kind in ("luce", "gas"):
+                if result[kind].get("motivo") is None or \
+                        result[kind].get("motivo") == \
+                        "nessuna_proposta_leggibile":
+                    result[kind].update(
+                        disponibile=False,
+                        motivo="catalogo_arera_non_disponibile")
+            return result
+        for kind in ("luce", "gas"):
+            annual, annual_source = self._annual_consumption(
+                kind, confronto.get(kind))
+            result[kind] = offers.rank_offers(
+                catalog, fornitura=kind, annual_consumption=annual,
+                index_mean=(confronto.get(kind) or {}).get(
+                    "indice_media_12_mesi"),
+                current_annual_total=self._current_annual_total(
+                    kind, confronto.get(kind)),
+                comune=cfg.get(CONF_COMUNE), cap=cfg.get(CONF_CAP),
+                tipo_preferito=cfg.get(CONF_TIPO_PROPOSTE)
+                or DEFAULT_TIPO_PROPOSTE,
+                today=today)
+            result[kind]["consumo_annuo_fonte"] = annual_source
+        result["offerte_lette"] = len(catalog)
+        return result
+
+    @staticmethod
+    def _attach_proposte(data):
+        proposte = data.get("proposte") or {}
+        for kind in ("luce", "gas"):
+            confronto = (data.get("confronto") or {}).get(kind)
+            if isinstance(confronto, dict):
+                confronto["proposte"] = proposte.get(kind)
+        return data
+
 
     def _scadenze(self, today: dt.date) -> dict:
         anticipo = self.config.get(CONF_ANTICIPO_SCADENZA)
@@ -467,6 +671,12 @@ class IndiciCoordinator(DataUpdateCoordinator):
             ),
             "gas": compare.expiry_status(
                 self.config.get(CONF_SCADENZA_GAS), today, anticipo
+            ),
+            "alternativa_luce": compare.expiry_status(
+                self.config.get(CONF_SCADENZA_ALT_LUCE), today, anticipo
+            ),
+            "alternativa_gas": compare.expiry_status(
+                self.config.get(CONF_SCADENZA_ALT_GAS), today, anticipo
             ),
         }
 
@@ -496,15 +706,44 @@ class IndiciCoordinator(DataUpdateCoordinator):
                     service,
                     "💡 Indici Energia: valutare cambio offerta",
                     (
-                        f"{kind.capitalize()}: indicizzato stimato "
-                        f"{confronto['prezzo_indicizzato']:.3f} {unit} "
-                        f"contro fisso {confronto['prezzo_fisso']:.3f} "
-                        f"{unit} (indice {confronto['mese_indice']})."
+                        f"{kind.capitalize()}: alternativa "
+                        f"{confronto.get('tipo_alternativa')} stimata "
+                        f"{confronto['prezzo_alternativa']:.3f} {unit} "
+                        f"contro attuale {confronto.get('tipo_attuale')} "
+                        f"{confronto['prezzo_attuale']:.3f} {unit} "
+                        f"(indice {confronto['mese_indice']}). "
+                        "Penali di recesso non considerate."
                     ),
                 )
         self._cache["alert"] = current
-        notified = self._cache.setdefault("scadenza_notificata", {})
+        # Proposte ARERA: una notifica alla transizione sopra soglia.
+        soglia = self.config.get(CONF_SOGLIA_PROPOSTE)
+        soglia = DEFAULT_SOGLIA_PROPOSTE if soglia is None else float(soglia)
+        proposte_alert = self._cache.setdefault("proposte_alert", {})
         for kind in ("luce", "gas"):
+            proposte = ((data.get("proposte") or {}).get(kind) or {})
+            saving = proposte.get("miglior_risparmio_annuo_eur")
+            best = (proposte.get("proposte") or [{}])[0]
+            marker = [best.get("codice"), best.get("venditore"),
+                      best.get("nome")]
+            active = saving is not None and saving > soglia
+            if service and active and proposte_alert.get(kind) != marker:
+                if await self._send_notify(
+                    service,
+                    "💡 Indici Energia: proposta cambio offerta",
+                    (
+                        f"{kind.capitalize()}: {best.get('venditore') or ''} "
+                        f"{best.get('nome') or ''} stimata "
+                        f"{best.get('costo_totale_annuo_eur'):.2f} €/anno, "
+                        f"risparmio {saving:.2f} €/anno a costo totale. "
+                        "Penali di recesso non considerate."
+                    ),
+                ):
+                    proposte_alert[kind] = marker
+            elif not active:
+                proposte_alert.pop(kind, None)
+        notified = self._cache.setdefault("scadenza_notificata", {})
+        for kind in ("luce", "gas", "alternativa_luce", "alternativa_gas"):
             status = (data.get("scadenze") or {}).get(kind)
             if not status or not status["promemoria_attivo"]:
                 notified.pop(kind, None)
@@ -520,9 +759,9 @@ class IndiciCoordinator(DataUpdateCoordinator):
             )
             if await self._send_notify(
                 service,
-                f"📅 Indici Energia: scadenza tariffa {kind}",
+                f"📅 Indici Energia: scadenza tariffa {kind.replace('_', ' ')}",
                 (
-                    f"La tariffa fissa {kind} scade il "
+                    f"La tariffa {kind.replace('_', ' ')} scade il "
                     f"{status['scadenza']} ({when}). "
                     "Valuta rinnovo o cambio offerta."
                 ),

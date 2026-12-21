@@ -25,7 +25,17 @@
           "spread_gas": "Spread indicizzato gas (€/Smc, vuoto = confronto non disponibile)",
           "notify_service": "Servizio notifica alert/scadenze (es. notify.famiglia, vuoto = nessuna)",
           "ore_confronto_avvio": "Orizzonte confronto avvio elettrodomestico (ore)",
-          "anticipo_scadenza_giorni": "Anticipo promemoria scadenza (giorni)"
+          "anticipo_scadenza_giorni": "Anticipo promemoria scadenza (giorni)",
+          "tipo_tariffa_gas": "Tipo di tariffa gas attuale (vuoto = dedotto solo se inequivocabile)",
+          "scadenza_alternativa_luce": "Scadenza tariffa luce alternativa (vuoto = nessuna)",
+          "scadenza_alternativa_gas": "Scadenza tariffa gas alternativa (vuoto = nessuna)",
+          "consumo_annuo_luce_kwh": "Consumo annuo luce per le proposte (kWh/anno, vuoto = mensile × 12)",
+          "consumo_annuo_gas_smc": "Consumo annuo gas per le proposte (Smc/anno, vuoto = mensile × 12)",
+          "comune": "Comune per le proposte ARERA (vuoto = proposte non disponibili)",
+          "cap": "CAP per le proposte ARERA (facoltativo)",
+          "proposte_arera_attive": "Mostra proposte cambio offerta ARERA",
+          "tipo_proposte": "Tipi di proposta da mostrare",
+          "soglia_risparmio_proposte_eur": "Risparmio annuo minimo per l'avviso (€/anno)"
         }
       }
     },
@@ -58,7 +68,17 @@
           "spread_gas": "Spread indicizzato gas (€/Smc, vuoto = confronto non disponibile)",
           "notify_service": "Servizio notifica alert/scadenze (es. notify.famiglia, vuoto = nessuna)",
           "ore_confronto_avvio": "Orizzonte confronto avvio elettrodomestico (ore)",
-          "anticipo_scadenza_giorni": "Anticipo promemoria scadenza (giorni)"
+          "anticipo_scadenza_giorni": "Anticipo promemoria scadenza (giorni)",
+          "tipo_tariffa_gas": "Tipo di tariffa gas attuale (vuoto = dedotto solo se inequivocabile)",
+          "scadenza_alternativa_luce": "Scadenza tariffa luce alternativa (vuoto = nessuna)",
+          "scadenza_alternativa_gas": "Scadenza tariffa gas alternativa (vuoto = nessuna)",
+          "consumo_annuo_luce_kwh": "Consumo annuo luce per le proposte (kWh/anno, vuoto = mensile × 12)",
+          "consumo_annuo_gas_smc": "Consumo annuo gas per le proposte (Smc/anno, vuoto = mensile × 12)",
+          "comune": "Comune per le proposte ARERA (vuoto = proposte non disponibili)",
+          "cap": "CAP per le proposte ARERA (facoltativo)",
+          "proposte_arera_attive": "Mostra proposte cambio offerta ARERA",
+          "tipo_proposte": "Tipi di proposta da mostrare",
+          "soglia_risparmio_proposte_eur": "Risparmio annuo minimo per l'avviso (€/anno)"
         }
       }
     }

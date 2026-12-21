@@ -3,8 +3,10 @@
 ![Indici Energia](custom_components/indici_energia/brand/logo.png)
 
 Andamento mensile di **PUN** (luce) e **PSV** (gas) per Home Assistant,
-per confrontare le bollette e valutare un cambio offerta: spread
-effettivo = prezzo materia prima in bolletta − indice del mese.
+per confrontare le bollette e valutare un cambio offerta: confronto
+**bidirezionale** fissa ↔ indicizzata (anche gas indicizzato verso
+un'offerta fissa) e **proposte di cambio offerta** dagli Open Data
+del Portale Offerte, ordinate per **costo totale annuo**.
 In più il **PUN orario** (oggi e domani, appena GME lo pubblica) e il
 **costo di avvio di un elettrodomestico** ora rispetto alle ore
 successive.
@@ -32,48 +34,75 @@ successive.
   avviare ora l'elettrodomestico configurato (vedi sotto); attributi
   con confronto ora vs ore successive, ora migliore e risparmio.
 
-## Card
+## Card separate Luce e Gas
+
+Due card indipendenti, nel selettore **Per scheda** con anteprima ed
+editor visivo:
 
 ```yaml
-type: custom:indici-energia-card
-# opzionali:
-spread_luce: 0.02        # €/kWh sopra il PUN
-spread_gas: 0.06         # €/Smc sopra il PSV
-fornitore_luce: Octopus
-fornitore_gas: Duferco
-mostra_orario: true      # false nasconde la sezione orario/avvio
-# pun_entity / psv_entity / pun_orario_entity / costo_avvio_entity:
-#   entity_id alternativi
+type: custom:indici-energia-luce-card
+# opzionali: title, mostra_orario (default true),
+# mostra_proposte, mostra_storico,
+# pun_entity / pun_orario_entity / costo_avvio_entity
 ```
 
-La card compare nel selettore card con anteprima e ha un editor visivo
-per tutte le opzioni sopra (i valori predefiniti non vengono scritti
-nella configurazione).
+```yaml
+type: custom:indici-energia-gas-card
+# opzionali: title, mostra_proposte, mostra_storico, psv_entity
+```
 
-Barre mensili gialle (PUN) e blu (PSV), mese in corso tratteggiato,
-fasce F1/F2/F3, media 12 mesi, min/max, chiusura PUN stimata e
-confronto col tuo prezzo fisso.
+La vecchia `custom:indici-energia-card` combinata resta funzionante
+per compatibilità. Tariffa attuale, alternativa, consumi e proposte
+si configurano nelle opzioni dell'integrazione (o dalla pagina
+Habix), non nella card: nessun fornitore o prezzo di default.
 
-Sotto il PUN mensile, la **sezione orario/avvio**: 24 barre del PUN
-di oggi (ore passate grigie, ora corrente arancio, future gialle),
-valore e fascia dell'ora corrente, min/max delle prossime ore e se
-domani è già pubblicato; sotto, il **box costo avvio** con costo
-ora, ora migliore e risparmio stimato per l'elettrodomestico
-configurato nelle opzioni (con tariffa fissa: «qualsiasi ora»,
-risparmio 0 dichiarato). Se i dati orari GME o la configurazione
-avvio mancano, la sezione dichiara il motivo invece di stimare
-valori.
+Ogni card mostra in testa il **verdetto** a costo totale (materia
+prima + quota fissa), KPI, confronto attuale/alternativa, grafico
+12 mesi con linea del prezzo fisso, simulazione degli ultimi 6 mesi
+chiusi («se fossi stato indicizzato» / «se avessi avuto una fissa»),
+proposte ARERA e scadenze. La card Luce aggiunge scheda **Orario**
+con PUN orario oggi/domani e costo avvio elettrodomestico.
+
+## Proposte cambio offerta (Open Data ARERA)
+
+Configura **comune** (CAP facoltativo) e consumo annuo luce/gas
+(oppure mensile × 12). Una volta al giorno l'integrazione legge la
+pagina Open Data del Portale Offerte, scarica i cataloghi giornalieri
+(XML mercato libero / CSV PLACET) e classifica le migliori 3
+alternative per fornitura con la formula:
+
+`costo annuo = consumo annuo × prezzo + quota fissa × 12`
+
+Un prezzo unitario più basso con quota alta può quindi perdere.
+Le indicizzate sono stimate con l'indice medio degli ultimi 12 mesi.
+Escluse e conteggiate: dual fuel, non domestiche, scadute, fuori
+zona dichiarata, senza quota fissa o prezzo/spread leggibile, strutture
+miste/onnicomprensive.
+
+> ⚠ Eventuali penali o costi di recesso dal contratto attuale **non
+> sono considerati** nel confronto. Esclusi anche oneri di rete e
+> imposte, uguali tra offerte; sconti, condizioni e durata economica
+> vanno verificati sulla scheda dell'offerta prima di sottoscrivere.
+
+Non esiste un'API ufficiale né un URL stabile dei file: i link
+giornalieri sono rilevati dalla pagina Open Data a ogni refresh. Se
+il catalogo non è leggibile, la card dichiara il motivo e conserva
+l'ultimo snapshot valido. Avviso facoltativo solo se il risparmio
+annuo stimato supera la soglia configurata.
 
 ## Confronto bolletta e alert cambio offerta
 
-Nelle opzioni puoi impostare prezzo fisso attuale luce/gas, quote
-fisse e spread indicizzato. **Nessun default inventato**: se manca il
-prezzo fisso o lo spread, la sezione confronto è dichiarata
+Per luce e gas dichiari il **tipo di tariffa attuale** (fissa o
+indicizzata), prezzo fisso, spread e quote: il prezzo fisso è
+l'attuale se sei fisso, l'alternativa da valutare se sei indicizzato
+(e viceversa per lo spread). **Nessun default inventato**: se manca
+un dato, la sezione confronto è dichiarata
 **non disponibile** con il motivo (attributi `confronto.disponibile` /
 `confronto.motivo` e nota in card) e il binary sensor cambio resta
 unavailable. I binary sensor
 `binary_sensor.indici_energia_cambio_luce` / `_cambio_gas` si accendono
-quando indicizzato < fisso su un mese chiuso; con un servizio notify
+quando l'alternativa (o la migliore proposta ARERA oltre soglia)
+costa meno a **costo totale** su un mese chiuso; con un servizio notify
 configurato (vuoto di default = nessuna notifica) arriva una sola
 notifica alla transizione. Svuotare un campo opzionale lo cancella
 davvero.

@@ -128,6 +128,9 @@ class PunSensor(_Base):
                 series, dt.date.today()
             ),
             "confronto": (self.coordinator.data.get("confronto") or {}).get("luce"),
+            "proposte": (self.coordinator.data.get("proposte") or {}).get("luce"),
+            "scadenza": (self.coordinator.data.get("scadenze") or {}).get("luce"),
+            "scadenza_alternativa": (self.coordinator.data.get("scadenze") or {}).get("alternativa_luce"),
             **compare.series_stats(series, "valore_kwh"),
             **sources.variations(series, "valore_kwh"),
         }
@@ -166,6 +169,9 @@ class PsvSensor(_Base):
             "aggiornato": self.coordinator.data.get("aggiornato"),
             "errore_aggiornamento": self._errore,
             "confronto": (self.coordinator.data.get("confronto") or {}).get("gas"),
+            "proposte": (self.coordinator.data.get("proposte") or {}).get("gas"),
+            "scadenza": (self.coordinator.data.get("scadenze") or {}).get("gas"),
+            "scadenza_alternativa": (self.coordinator.data.get("scadenze") or {}).get("alternativa_gas"),
             **compare.series_stats(series, "valore_smc"),
             **sources.variations(series, "valore_smc"),
         }

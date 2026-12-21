@@ -25,7 +25,17 @@
           "spread_gas": "Indexed gas spread (€/Smc, empty = comparison unavailable)",
           "notify_service": "Alert/expiry notify service (e.g. notify.family, empty = none)",
           "ore_confronto_avvio": "Appliance start comparison horizon (hours)",
-          "anticipo_scadenza_giorni": "Expiry reminder advance (days)"
+          "anticipo_scadenza_giorni": "Expiry reminder advance (days)",
+          "tipo_tariffa_gas": "Current gas tariff type (empty = deduce only if unambiguous)",
+          "scadenza_alternativa_luce": "Alternative electricity tariff expiry (empty = none)",
+          "scadenza_alternativa_gas": "Alternative gas tariff expiry (empty = none)",
+          "consumo_annuo_luce_kwh": "Annual electricity use for offers (kWh/year, empty = monthly × 12)",
+          "consumo_annuo_gas_smc": "Annual gas use for offers (Smc/year, empty = monthly × 12)",
+          "comune": "Municipality for ARERA offers (empty = proposals unavailable)",
+          "cap": "Postcode for ARERA offers (optional)",
+          "proposte_arera_attive": "Show ARERA switch proposals",
+          "tipo_proposte": "Proposal types to show",
+          "soglia_risparmio_proposte_eur": "Minimum annual saving to alert (€/year)"
         }
       }
     },
@@ -58,7 +68,17 @@
           "spread_gas": "Indexed gas spread (€/Smc, empty = comparison unavailable)",
           "notify_service": "Alert/expiry notify service (e.g. notify.family, empty = none)",
           "ore_confronto_avvio": "Appliance start comparison horizon (hours)",
-          "anticipo_scadenza_giorni": "Expiry reminder advance (days)"
+          "anticipo_scadenza_giorni": "Expiry reminder advance (days)",
+          "tipo_tariffa_gas": "Current gas tariff type (empty = deduce only if unambiguous)",
+          "scadenza_alternativa_luce": "Alternative electricity tariff expiry (empty = none)",
+          "scadenza_alternativa_gas": "Alternative gas tariff expiry (empty = none)",
+          "consumo_annuo_luce_kwh": "Annual electricity use for offers (kWh/year, empty = monthly × 12)",
+          "consumo_annuo_gas_smc": "Annual gas use for offers (Smc/year, empty = monthly × 12)",
+          "comune": "Municipality for ARERA offers (empty = proposals unavailable)",
+          "cap": "Postcode for ARERA offers (optional)",
+          "proposte_arera_attive": "Show ARERA switch proposals",
+          "tipo_proposte": "Proposal types to show",
+          "soglia_risparmio_proposte_eur": "Minimum annual saving to alert (€/year)"
         }
       }
     }

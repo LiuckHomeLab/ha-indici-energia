@@ -1,11 +1,13 @@
-// Indici Energia card — custom:indici-energia-card
-const VERSION = "0.5.4";
+// Indici Energia card — custom:indici-energia-card, -luce-card, -gas-card
+const VERSION = "0.6.0";
 const MESI = ["gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"];
+const MESI_L = ["gennaio","febbraio","marzo","aprile","maggio","giugno","luglio","agosto","settembre","ottobre","novembre","dicembre"];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = (v, d = 3) => v == null || isNaN(v) ? "—" : Number(v).toFixed(d).replace(".", ",");
+const eur = v => v == null || isNaN(v) ? "—" : `${fmt(v, 2)} €`;
 const pad2 = n => String(n).padStart(2, "0");
 const hhmm = iso => iso ? String(iso).slice(11, 16) : "—";
-// "domani " / "gg/mm " se l'istante non è lo stesso giorno del riferimento.
+const meseNome = key => key ? `${MESI_L[parseInt(String(key).slice(5, 7), 10) - 1]} ${String(key).slice(0, 4)}` : "";
 const giornoPrefisso = (iso, refIso) => {
   if (!iso || !refIso) return "";
   const d = String(iso).slice(0, 10), r = String(refIso).slice(0, 10);
@@ -13,117 +15,220 @@ const giornoPrefisso = (iso, refIso) => {
   const diff = (Date.parse(d) - Date.parse(r)) / 86400000;
   return diff === 1 ? "domani " : `${d.slice(8, 10)}/${d.slice(5, 7)} `;
 };
+const MOTIVI = {
+  prezzo_fisso_non_configurato: "prezzo fisso non configurato nelle opzioni",
+  prezzo_fisso_alternativo_non_configurato: "inserisci un'offerta fissa da valutare nelle opzioni",
+  spread_non_configurato: "spread indicizzato non configurato nelle opzioni",
+  spread_alternativo_non_configurato: "spread dell'alternativa indicizzata non configurato nelle opzioni",
+  tipo_tariffa_non_configurato: "scegli il tipo di tariffa attuale nelle opzioni",
+  tipo_tariffa_non_valido: "tipo di tariffa non valido nelle opzioni",
+  indice_mese_chiuso_non_disponibile: "nessun mese chiuso dell'indice disponibile",
+  comune_non_configurato: "configura il comune nelle opzioni per le proposte ARERA",
+  consumo_annuo_non_configurato: "configura il consumo per classificare le proposte",
+  catalogo_arera_non_disponibile: "catalogo Open Data ARERA non disponibile al momento",
+  nessuna_proposta_leggibile: "nessuna proposta leggibile per comune e consumi configurati",
+  proposte_disattivate: "proposte disattivate nelle opzioni",
+};
+const NOTE_PENALI = "⚠ Eventuali penali o costi di recesso dal contratto attuale <b>non sono considerati</b> nel confronto. Esclusi anche oneri di rete e imposte, uguali tra offerte; sconti e condizioni da verificare prima di sottoscrivere.";
 
-class IndiciEnergiaCard extends HTMLElement {
+const KIND = {
+  luce: { icon: "💡", title: "Energia · Luce", index: "PUN", key: "valore_kwh",
+    unit: "€/kWh", consUnit: "kWh", cls: "", entity: "pun_entity",
+    defEntity: "sensor.indici_energia_pun_mensile" },
+  gas: { icon: "🔥", title: "Energia · Gas", index: "PSV", key: "valore_smc",
+    unit: "€/Smc", consUnit: "Smc", cls: "psv", entity: "psv_entity",
+    defEntity: "sensor.indici_energia_psv_mensile" },
+};
+
+class IndiciEnergiaCommodityCard extends HTMLElement {
+  constructor(kind) { super(); this._kind = kind; this._tab = "mese"; }
   setConfig(config) {
+    const k = KIND[this._kind];
     this._config = {
-      pun_entity: "sensor.indici_energia_pun_mensile",
-      psv_entity: "sensor.indici_energia_psv_mensile",
+      [k.entity]: k.defEntity,
       pun_orario_entity: "sensor.indici_energia_pun_orario",
       costo_avvio_entity: "sensor.indici_energia_costo_avvio_elettrodomestico",
-      mostra_orario: true,
-      spread_luce: null, spread_gas: null,
-      fornitore_luce: "Octopus", fornitore_gas: "Duferco",
-      ...config,
+      mostra_orario: true, mostra_proposte: true, mostra_storico: true,
+      title: null, ...config,
     };
   }
   set hass(hass) { this._hass = hass; this._render(); }
-  getCardSize() { return this._config && this._config.mostra_orario === false ? 5 : 8; }
-  static getConfigElement() {
-    return document.createElement("indici-energia-card-editor");
-  }
-  // Stub minimo: sensori e opzioni hanno default sensati in setConfig.
-  static getStubConfig() { return { mostra_orario: true }; }
+  getCardSize() { return 10; }
 
-  _section(title, st, key, unit, cls, partialLabel, indexName, consUnit) {
-    const a = (st && st.attributes) || {};
+  _state() {
+    const k = KIND[this._kind];
+    return this._hass.states[this._config[k.entity]];
+  }
+
+  _verdict(a, cf) {
+    const k = KIND[this._kind];
+    if (!cf || cf.disponibile === false) {
+      return `<div class="verdict warn"><div class="vk">◐ VERDETTO ${this._kind.toUpperCase()}</div>
+        <div class="vbig">Confronto da completare</div>
+        <p>${esc(MOTIVI[cf && cf.motivo] || "Configura tariffa attuale e alternativa nelle opzioni.")}</p></div>`;
+    }
+    const saving = cf.risparmio_cambio_mese_eur;
+    const altWins = cf.conviene_valutare_cambio;
+    const tipoAlt = cf.tipo_alternativa === "fissa" ? "una fissa" : "l'indicizzata";
+    const tipoCur = cf.tipo_attuale === "fissa" ? "la fissa" : "l'indicizzata";
+    let text;
+    if (saving != null) {
+      text = altWins
+        ? `A ${esc(meseNome(cf.mese_indice))} con ${tipoAlt} avresti risparmiato <b>${eur(Math.abs(saving))}</b> a costo totale.`
+        : `A ${esc(meseNome(cf.mese_indice))} hai risparmiato <b>${eur(Math.abs(saving))}</b> rispetto a ${tipoAlt}, a costo totale.`;
+    } else {
+      text = `Prezzo attuale <b>${fmt(cf.prezzo_attuale)} ${k.unit}</b>, alternativa <b>${fmt(cf.prezzo_alternativa)} ${k.unit}</b> (${esc(meseNome(cf.mese_indice))}). Configura il consumo per il confronto in euro.`;
+    }
+    if (cf.pareggio_indice != null)
+      text += ` Pareggio ${k.index}: <b>${fmt(cf.pareggio_indice)} ${k.unit}</b> (quote incluse).`;
+    return `<div class="verdict${altWins ? " warn" : ""}">
+      <div class="vk">${altWins ? "◐" : "✓"} VERDETTO ${this._kind.toUpperCase()}</div>
+      <div class="vbig">${altWins ? `Valuta ${tipoAlt}` : `Tieni ${tipoCur}`}</div>
+      <p>${text}</p></div>`;
+  }
+
+  _kpis(a, cf) {
+    const k = KIND[this._kind];
     const serie = a.serie_mensile || [];
-    if (!st || st.state === "unavailable" || st.state === "unknown" || !serie.length)
-      return `<div class="row"><span class="name">${esc(title)}</span><span class="sub">non disponibile</span></div>`;
     const last = serie[serie.length - 1] || {};
-    const prev = a.mese_precedente || {};
-    const max = Math.max(...serie.map(s => s[key] || 0), 0.0001);
-    const bars = serie.map((s, i) => {
-      const h = Math.max(4, Math.round((s[key] / max) * 100));
+    const closed = [...serie].reverse().find(s => !s.parziale && !s.stima);
+    const kpi = (label, value, small, cls = "") =>
+      `<div class="kpi"><label>${esc(label)}</label><b class="${cls}">${value}</b><small>${small}</small></div>`;
+    const curLabel = cf && cf.tipo_attuale === "indicizzata"
+      ? `La tua indicizzata · ${closed ? MESI[parseInt(closed.mese.slice(5), 10) - 1] : ""}`
+      : cf && cf.tipo_attuale === "fissa" ? "La tua fissa" : "Tariffa attuale";
+    const altLabel = cf && cf.tipo_alternativa === "fissa"
+      ? "Fissa da valutare" : "Indicizzata da valutare";
+    return `<div class="kpis">
+      ${kpi(`${k.index} ${last.mese ? MESI[parseInt(last.mese.slice(5), 10) - 1] : ""}${last.parziale || last.stima ? "*" : ""}`,
+        fmt(last[k.key]), `${k.unit}${a.previsione_chiusura ? ` · chiusura stimata ${fmt(a.previsione_chiusura.valore_kwh_stimato)}` : last.stima ? " · stima" : ""}`)}
+      ${kpi(curLabel, cf && cf.prezzo_attuale != null ? fmt(cf.prezzo_attuale) : "—",
+        cf && cf.quota_attuale != null ? `${k.unit} + ${fmt(cf.quota_attuale, 2)} €/mese` : k.unit, "green")}
+      ${kpi(altLabel, cf && cf.prezzo_alternativa != null ? fmt(cf.prezzo_alternativa) : "—",
+        cf && cf.quota_alternativa != null ? `${k.unit} + ${fmt(cf.quota_alternativa, 2)} €/mese` : k.unit)}
+      ${kpi("Media 12 mesi", fmt(a.media_12_mesi),
+        `${k.unit}${a.variazione_anno_pct != null ? ` · anno ${a.variazione_anno_pct > 0 ? "+" : ""}${fmt(a.variazione_anno_pct, 1)}%` : ""}`,
+        a.variazione_anno_pct > 0 ? "amber" : "")}
+    </div>`;
+  }
+
+  _comparison(cf) {
+    const k = KIND[this._kind];
+    if (!cf || cf.disponibile === false) return "";
+    const hasCost = cf.costo_mese_attuale_eur != null;
+    const curWins = !cf.conviene_valutare_cambio;
+    const box = (win, label, price, detail, cost) => `
+      <div class="vsbox${win ? " win" : ""}"><div class="vslab">${esc(label)}</div>
+      <div class="vsprice">${fmt(price)}</div><div class="vsunit">${detail}</div>
+      ${cost != null ? `<div class="vsmonth">${eur(cost)}/mese</div>` : ""}
+      ${win ? `<span class="vsbadge">✓ CONVIENE</span>` : ""}</div>`;
+    const detail = tipo => tipo === "fissa"
+      ? `${k.unit}${cf.quota_fissa ? ` + ${fmt(cf.quota_fissa, 2)} €/mese` : ""}`
+      : `${k.index} ${fmt(cf.indice)} + spread ${fmt(cf.spread_tipico)}${cf.quota_indicizzata ? ` · quota ${fmt(cf.quota_indicizzata, 2)} €/mese` : ""}`;
+    const tot = hasCost ? cf.costo_mese_attuale_eur + cf.costo_mese_alternativa_eur : 0;
+    const wCur = hasCost && tot > 0 ? Math.round(cf.costo_mese_attuale_eur / tot * 100) : 50;
+    return `<div class="sec"><h2>Confronto ${esc(meseNome(cf.mese_indice))}${cf.consumo_mese != null ? ` · ${fmt(cf.consumo_mese, 0)} ${k.consUnit}/mese` : ""}</h2>
+      <div class="muted">Costo totale materia prima + quota fissa · consumo ${esc(cf.consumo_fonte === "manuale" ? "manuale dichiarato" : cf.consumo_fonte ? "da sensore" : "non configurato")}</div>
+      <div class="vs">
+        ${box(curWins, `La tua ${cf.tipo_attuale}`, cf.prezzo_attuale, detail(cf.tipo_attuale),
+          hasCost ? cf.costo_mese_attuale_eur : null)}
+        <div class="vsmid">VS</div>
+        ${box(!curWins, cf.tipo_alternativa === "fissa" ? "Offerta fissa" : "Indicizzata",
+          cf.prezzo_alternativa, detail(cf.tipo_alternativa),
+          hasCost ? cf.costo_mese_alternativa_eur : null)}
+      </div>
+      ${hasCost ? `<div class="vsbar"><i class="vsf" style="width:${wCur}%"></i><i class="vsi" style="width:${100 - wCur}%"></i></div>
+      <div class="vslegend"><span>Attuale</span><span>Alternativa</span></div>` : ""}
+      <div class="chips">
+        ${cf.pareggio_indice != null ? `<span class="chip">Pareggio ${k.index} <b>${fmt(cf.pareggio_indice)} ${k.unit}</b></span>` : ""}
+        ${cf.pareggio_prezzo_fisso_media_12_mesi != null ? `<span class="chip">Pareggio fisso su media 12 mesi <b>${fmt(cf.pareggio_prezzo_fisso_media_12_mesi)} ${k.unit}</b></span>` : ""}
+      </div></div>`;
+  }
+
+  _chart(a, cf) {
+    const k = KIND[this._kind];
+    const serie = (a.serie_mensile || []).slice(-12);
+    if (!serie.length) return "";
+    const max = Math.max(...serie.map(s => s[k.key] || 0),
+      cf && cf.prezzo_fisso ? cf.prezzo_fisso : 0, 0.0001);
+    const bars = serie.map(s => {
+      const h = Math.max(4, Math.round((s[k.key] / max) * 100));
       const mese = MESI[parseInt(s.mese.slice(5), 10) - 1];
-      const show = serie.length <= 12 || i % 3 === 0 || i === serie.length - 1;
-      return `<div class="b" title="${esc(s.mese)}: ${fmt(s[key])} ${esc(unit)}${s.parziale ? " (in corso)" : ""}">
-        <div class="bar ${cls}${s.parziale ? " part" : ""}" style="height:${h}%"></div>
-        <label>${show ? `${mese}${s.parziale ? "*" : ""}<br>${fmt(s[key])}` : ""}</label></div>`;
+      return `<div class="b" title="${esc(s.mese)}: ${fmt(s[k.key])} ${k.unit}${s.parziale || s.stima ? " (in corso/stima)" : ""}">
+        <div class="bar ${k.cls}${s.parziale || s.stima ? " part" : ""}" style="height:${h}%"></div>
+        <label>${mese}${s.parziale || s.stima ? "*" : ""}</label></div>`;
     }).join("");
-    const delta = prev[key] != null
-      ? `${MESI[parseInt(prev.mese.slice(5), 10) - 1]} ${fmt(prev[key])}` +
-        (a.variazione_anno_pct != null ? ` · anno ${a.variazione_anno_pct > 0 ? "+" : ""}${fmt(a.variazione_anno_pct, 1)}%` : "")
-      : "";
+    const fixed = cf && cf.prezzo_fisso != null
+      ? `<div class="fixedline" style="bottom:${Math.round(cf.prezzo_fisso / max * 100)}%"><span>fissa ${fmt(cf.prezzo_fisso)}</span></div>` : "";
     const fasce = a.fasce && a.fasce.F1 != null
       ? `<div class="chips">${["F1","F2","F3"].map(f =>
           `<span class="chip">${f} <b>${fmt(a.fasce[f])}</b></span>`).join("")}</div>` : "";
-    const stats = a.media_12_mesi != null
-      ? `<div class="delta">media 12 mesi ${fmt(a.media_12_mesi)} · min ${fmt(a.minimo && a.minimo.valore)} (${esc(a.minimo && a.minimo.mese)}) · max ${fmt(a.massimo && a.massimo.valore)} (${esc(a.massimo && a.massimo.mese)})</div>` : "";
-    const prev2 = a.previsione_chiusura
-      ? `<div class="delta">chiusura mese stimata <b>${fmt(a.previsione_chiusura.valore_kwh_stimato)} €/kWh</b> (${a.previsione_chiusura.giorni_inclusi}/${a.previsione_chiusura.giorni_mese} giorni)</div>` : "";
-    const cf = a.confronto;
-    let confronto = "";
-    if (cf && cf.disponibile === false) {
-      const motivi = {
-        prezzo_fisso_non_configurato: "prezzo fisso non configurato nelle opzioni",
-        spread_non_configurato: "spread indicizzato non configurato nelle opzioni",
-        indice_mese_chiuso_non_disponibile: "nessun mese chiuso dell'indice disponibile",
-      };
-      confronto = `
-      <div class="vshead">Confronto bolletta ${esc(title.split(" ")[1] || "")}</div>
-      <div class="vsverdict">Confronto non disponibile: ${esc(motivi[cf.motivo] || cf.motivo || "dati mancanti")}.</div>`;
-    } else if (cf && cf.prezzo_fisso != null && cf.prezzo_indicizzato != null) {
-      const hasCost = cf.costo_mese_fisso_eur != null && cf.costo_mese_indicizzato_eur != null;
-      const fixedWins = hasCost
-        ? cf.costo_mese_fisso_eur <= cf.costo_mese_indicizzato_eur
-        : cf.prezzo_fisso <= cf.prezzo_indicizzato;
-      const saving = hasCost ? Math.abs(cf.costo_mese_fisso_eur - cf.costo_mese_indicizzato_eur) : null;
-      const threshold = cf.prezzo_fisso - (cf.spread_tipico || 0);
-      const meseCf = cf.mese_indice
-        ? `${MESI[parseInt(cf.mese_indice.slice(5), 10) - 1]} ${cf.mese_indice.slice(0, 4)}` : "";
-      const tot = hasCost ? cf.costo_mese_fisso_eur + cf.costo_mese_indicizzato_eur : 0;
-      const wFixed = hasCost && tot > 0 ? Math.round(cf.costo_mese_fisso_eur / tot * 100) : 50;
-      const box = (win, label, price, detail, cost) => `
-        <div class="vsbox${win ? " win" : ""}">
-          <div class="vslab">${esc(label)}</div>
-          <div class="vsprice">${fmt(price)}</div>
-          <div class="vsunit">${esc(detail)}</div>
-          ${cost != null ? `<div class="vsmonth">${fmt(cost, 2)} €/mese</div>` : ""}
-          ${win ? `<span class="vsbadge">✓ CONVIENE</span>` : ""}
-        </div>`;
-      confronto = `
-      <div class="vshead">Confronto bolletta ${esc(title.split(" ")[1] || "")} <span>${esc(meseCf)}${cf.consumo_mese != null ? ` · consumo ${fmt(cf.consumo_mese, 0)} ${esc(consUnit)}/mese (${esc(cf.consumo_fonte === "manuale" ? "manuale" : "sensore reale")})` : " · consumo non configurato"}</span></div>
-      <div class="vs">
-        ${box(fixedWins, "La tua fissa", cf.prezzo_fisso,
-          `${unit}${cf.quota_fissa ? ` + ${fmt(cf.quota_fissa, 2)} €/mese` : ""}`,
-          hasCost ? cf.costo_mese_fisso_eur : null)}
-        <div class="vsmid">VS</div>
-        ${box(!fixedWins, "Indicizzata", cf.prezzo_indicizzato,
-          `${indexName} ${fmt(cf.indice)} + spread ${fmt(cf.spread_tipico)}`,
-          hasCost ? cf.costo_mese_indicizzato_eur : null)}
-      </div>
-      ${hasCost ? `<div class="vsbar"><i class="vsf" style="width:${wFixed}%"></i><i class="vsi" style="width:${100 - wFixed}%"></i></div>
-      <div class="vslegend"><span>Fissa</span><span>Indicizzata</span></div>` : ""}
-      <div class="vsverdict">${saving != null
-        ? `${fixedWins ? "Risparmi" : "Risparmieresti"} <b>${fmt(saving, 2)} €/mese</b> con ${fixedWins ? "la fissa" : "l'indicizzata"}. `
-        : ""}${cf.risparmio_annuo_eur != null && saving != null ? `Proiezione annua (ultimo mese chiuso × 12): <b>${fmt(Math.abs(cf.risparmio_annuo_eur), 2)} €/anno</b>. ` : ""}${fixedWins
-        ? `Il cambio conviene solo se il ${esc(indexName)} scende sotto <b>${fmt(threshold)} ${esc(unit)}</b>.`
-        : `<b>Conviene valutare il cambio</b>: ${esc(indexName)} sotto la soglia di <b>${fmt(threshold)} ${esc(unit)}</b>.`}</div>`;
-    }
-    return `
-      <div class="row"><span class="name">${esc(title)}</span>
-        <span><span class="val">${fmt(last[key])}</span>
-        <span class="unit">${esc(unit)} · ${MESI[parseInt((last.mese || "2026-01").slice(5), 10) - 1]}${last.parziale ? " " + partialLabel : ""}</span></span></div>
-      <div class="delta">${esc(delta)}</div>
-      <div class="bars">${bars}</div>${fasce}${prev2}${stats}${confronto}`;
+    return `<div class="sec"><h2>${k.index} ultimi 12 mesi</h2>
+      <div class="muted">${cf && cf.prezzo_fisso != null ? "Linea verde: prezzo fisso di confronto · " : ""}*mese in corso/stimato</div>
+      <div class="bars">${fixed}${bars}</div>${fasce}</div>`;
   }
 
-  // Sezione PUN orario + costo avvio (render approvato 19/12/2026):
-  // barre di oggi (passate grigie, ora corrente arancio, future gialle),
-  // min/max delle prossime ore, stato pubblicazione di domani e box
-  // avvio ora vs ora migliore. Dati assenti = degrado dichiarato,
-  // mai valori stimati; con tariffa fissa il risparmio è 0 dichiarato.
+  _history(cf) {
+    if (this._config.mostra_storico === false || !cf || !Array.isArray(cf.storico_confronto)
+        || !cf.storico_confronto.length) return "";
+    const rows = cf.storico_confronto.map(h => `<tr>
+      <td>${esc(MESI_L[parseInt(h.mese.slice(5), 10) - 1])}</td>
+      <td>${eur(h.costo_attuale_eur)}</td><td>${eur(h.costo_alternativa_eur)}</td>
+      <td class="${h.differenza_eur > 0 ? "red" : "green"}">${h.differenza_eur == null ? "—" : `${h.differenza_eur > 0 ? "+" : ""}${eur(h.differenza_eur)}`}</td></tr>`).join("");
+    const total = cf.storico_differenza_totale_eur;
+    const title = cf.tipo_alternativa === "fissa"
+      ? "Se avessi avuto una fissa" : "Se fossi stato indicizzato";
+    return `<div class="sec"><h2>${title}</h2>
+      <div class="muted">Simulazione stessi consumi, ultimi ${cf.storico_confronto.length} mesi chiusi</div>
+      <table><tr><th>Mese</th><th>Attuale</th><th>Alternativa</th><th>Differenza</th></tr>${rows}
+      ${total != null ? `<tr><td><b>Totale</b></td><td></td><td></td>
+        <td><b class="${total > 0 ? "green" : "red"}">${total > 0 ? "risparmiati" : "pagati in più"} ${eur(Math.abs(total))}</b></td></tr>` : ""}
+      </table></div>`;
+  }
+
+  _proposals(a, cf) {
+    if (this._config.mostra_proposte === false) return "";
+    const k = KIND[this._kind];
+    const p = a.proposte || (cf && cf.proposte);
+    let body = "";
+    if (!p || p.disponibile === false) {
+      body = `<div class="muted">${esc(MOTIVI[p && p.motivo] || "Proposte non disponibili.")}</div>`;
+    } else {
+      const cur = p.costo_annuo_attuale_eur != null ? `
+        <div class="offer cur"><div><div class="who">La tua tariffa attuale</div>
+        <div class="det">stima su indice medio 12 mesi</div></div>
+        <div class="tot"><b>${eur(p.costo_annuo_attuale_eur)}</b><small>/anno</small></div></div>` : "";
+      const offers = (p.proposte || []).map((o, i) => `
+        <div class="offer${i === 0 && o.risparmio_annuo_eur > 0 ? " best" : ""}">
+          <div><div class="who">${i + 1} · ${esc(o.venditore || "")} ${esc(o.nome || "")}</div>
+          <div class="det">${o.tipo_prezzo === "fissa"
+            ? `${fmt(o.prezzo, 4)} ${k.unit}`
+            : `${k.index} + ${fmt(o.spread, 4)} · stimato ${fmt(o.prezzo_stimato, 4)} ${k.unit}`}
+            · quota ${fmt(o.quota_mese_eur, 2)} €/mese
+            ${o.validita_fino ? `<br>valida fino al ${esc(o.validita_fino)}` : ""}
+            ${o.codice ? `<br>cod. ${esc(o.codice)}` : ""}
+            ${o.link ? ` · <a href="${esc(o.link)}" target="_blank" rel="noopener">scheda</a>` : ""}</div></div>
+          <div class="tot"><b class="${o.risparmio_annuo_eur > 0 ? "green" : ""}">${eur(o.costo_totale_annuo_eur)}</b>
+          <small>${eur(o.parte_variabile_annua_eur)} + ${eur(o.quota_annua_eur)} quota</small>
+          ${o.differenza_vs_attuale_eur != null ? `<small class="${o.differenza_vs_attuale_eur < 0 ? "green" : "red"}">${o.differenza_vs_attuale_eur > 0 ? "+" : ""}${eur(o.differenza_vs_attuale_eur)}/anno</small>` : ""}</div>
+        </div>`).join("");
+      body = `<div class="formula">Costo annuo materia prima = <b>consumo annuo × prezzo + quota fissa × 12</b><br>
+        Base: ${fmt(p.consumo_annuo, 0)} ${k.consUnit}/anno (${esc(p.consumo_annuo_fonte === "mensile_x12" ? "mensile × 12" : "configurato")})
+        · indicizzate stimate su ${k.index} medio 12 mesi ${fmt(p.indice_medio_12_mesi)} ${k.unit}</div>
+        ${cur}${offers}`;
+    }
+    return `<div class="sec"><h2>Proposte cambio offerta · ${this._kind === "luce" ? "Luce" : "Gas"}</h2>
+      <div class="muted">Migliori alternative da Open Data Portale Offerte (ARERA/Acquirente Unico), ordinate per <b>costo totale annuo</b> — non per prezzo unitario.</div>
+      ${body}<p class="note">${NOTE_PENALI}</p></div>`;
+  }
+
+  _scadenze(a) {
+    const items = [];
+    if (a.scadenza) items.push(`Scadenza tariffa attuale: <b>${esc(a.scadenza.scadenza)}</b> (${a.scadenza.giorni_alla_scadenza} giorni)`);
+    if (a.scadenza_alternativa) items.push(`Scadenza alternativa: <b>${esc(a.scadenza_alternativa.scadenza)}</b>`);
+    return items.length ? `<div class="sec"><h2>Scadenze</h2><div class="muted">${items.join("<br>")}</div></div>` : "";
+  }
+
   _orarioSection() {
     const c = this._config;
     const st = this._hass.states[c.pun_orario_entity];
@@ -135,49 +240,28 @@ class IndiciEnergiaCard extends HTMLElement {
     const curVal = st ? parseFloat(st.state) : NaN;
     let html;
     if (!st || isNaN(curVal) || !ore.length) {
-      html = `<div class="row"><span class="name">PUN orario</span>
-        <span class="sub">dati orari non disponibili</span></div>
-        <div class="delta">Prezzi orari GME non disponibili al momento` +
-        `${a.errore_aggiornamento ? ` (${esc(a.errore_aggiornamento)})` : ""}` +
-        `: nessun valore stimato, l'andamento mensile resta valido.</div>`;
+      html = `<div class="sec"><h2>PUN orario</h2>
+        <div class="muted">Prezzi orari GME non disponibili al momento: nessun valore stimato.</div></div>`;
     } else {
       const curOra = a.ora_inizio
         ? parseInt(String(a.ora_inizio).slice(11, 13), 10)
         : new Date().getHours();
       const max = Math.max(...ore.map(s => s.valore_kwh), 0.0001);
-      const byOra = {};
-      ore.forEach(s => { byOra[s.ora] = s; });
+      const byOra = {}; ore.forEach(s => { byOra[s.ora] = s; });
       let bars = "";
       for (let h = 0; h < 24; h++) {
         const slot = byOra[h];
-        const cls = !slot ? "missing"
-          : h < curOra ? "past" : h === curOra ? "cur" : "future";
-        const height = slot
-          ? Math.max(4, Math.round((slot.valore_kwh / max) * 100)) : 4;
-        const label = h % 3 === 0 || h === 23 ? pad2(h) : "";
-        bars += `<div class="b" title="${slot
-          ? `${pad2(h)}:00 · ${fmt(slot.valore_kwh)} €/kWh${slot.fascia ? ` · ${esc(slot.fascia)}` : ""}`
-          : `${pad2(h)}:00 · prezzo non pubblicato`}">
+        const cls = !slot ? "missing" : h < curOra ? "past" : h === curOra ? "cur" : "future";
+        const height = slot ? Math.max(4, Math.round((slot.valore_kwh / max) * 100)) : 4;
+        bars += `<div class="b" title="${slot ? `${pad2(h)}:00 · ${fmt(slot.valore_kwh)} €/kWh` : `${pad2(h)}:00 · non pubblicato`}">
           <div class="hbar ${cls}" style="height:${height}%"></div>
-          <label>${label}</label></div>`;
+          <label>${h % 3 === 0 || h === 23 ? pad2(h) : ""}</label></div>`;
       }
-      const prossime = ore.filter(s => s.ora >= curOra);
-      const min = a.minimo_prossime_ore ||
-        (prossime.length ? prossime.reduce((m, s) =>
-          s.valore_kwh < m.valore_kwh ? s : m) : null);
-      const maxSlot = a.massimo_prossime_ore ||
-        (prossime.length ? prossime.reduce((m, s) =>
-          s.valore_kwh > m.valore_kwh ? s : m) : null);
-      const minMax = min && maxSlot
-        ? `<span>min ${pad2(min.ora)}:00 · ${fmt(min.valore_kwh)} €/kWh</span>` +
-          `<span>max ${pad2(maxSlot.ora)}:00 · ${fmt(maxSlot.valore_kwh)} €/kWh</span>`
-        : "";
-      html = `<div class="row"><span class="name">PUN orario</span>
-        <span><span class="val">${fmt(curVal)}</span>
-        <span class="unit">€/kWh · ora ${pad2(curOra)}${a.fascia ? ` · ${esc(a.fascia)}` : ""}</span></span></div>
-        <div class="hbars">${bars}</div>
-        <div class="hmeta">${minMax}<span>domani: ${a.domani_disponibile
-          ? "disponibile" : "non ancora pubblicato"}</span></div>`;
+      const domani = serie.filter(s => s.giorno && oggi && s.giorno > oggi);
+      const domaniHtml = domani.length ? `<div class="muted" style="margin-top:8px">Domani: min ${fmt(Math.min(...domani.map(s => s.valore_kwh)))} · max ${fmt(Math.max(...domani.map(s => s.valore_kwh)))} €/kWh</div>` : "";
+      html = `<div class="sec"><h2>PUN orario · ${fmt(curVal)} €/kWh</h2>
+        <div class="muted">Ora ${pad2(curOra)}${a.fascia ? ` · ${esc(a.fascia)}` : ""} · domani ${a.domani_disponibile ? "disponibile" : "non ancora pubblicato"}</div>
+        <div class="hbars">${bars}</div>${domaniHtml}</div>`;
     }
     return html + this._avvioBox();
   }
@@ -185,257 +269,286 @@ class IndiciEnergiaCard extends HTMLElement {
   _avvioBox() {
     const st = this._hass.states[this._config.costo_avvio_entity];
     const a = (st && st.attributes) || {};
-    const titoloBase = "Costo avvio elettrodomestico";
-    if (!st)
-      return `<div class="avvio"><div class="avviotitle">${titoloBase}</div>
-        <div class="avvionote">Sensore costo avvio non trovato
-        (${esc(this._config.costo_avvio_entity)}): controlla l'entity_id
-        in configurazione card o aggiorna l'integrazione.</div></div>`;
-    const parti = [];
-    if (a.potenza_w != null) parti.push(`${fmt(a.potenza_w, 0)} W`);
-    if (a.durata_minuti != null) parti.push(`${fmt(a.durata_minuti, 0)} min`);
-    if (a.tariffa === "indicizzata")
-      parti.push(`indicizzata${a.spread_kwh != null
-        ? ` (spread ${fmt(a.spread_kwh)})` : ""}`);
-    else if (a.tariffa === "fissa")
-      parti.push(`fissa${a.prezzo_fisso_kwh != null
-        ? ` (${fmt(a.prezzo_fisso_kwh)} €/kWh)` : ""}`);
-    const titolo = parti.length ? `${titoloBase} · ${parti.join(" · ")}` : titoloBase;
+    if (!st) return `<div class="sec"><h2>Costo avvio elettrodomestico</h2>
+      <div class="muted">Sensore costo avvio non trovato (${esc(this._config.costo_avvio_entity)}).</div></div>`;
     if (a.disponibile !== true || a.costo_ora_eur == null) {
-      const motivi = {
-        potenza_o_durata_non_configurata:
-          "configura potenza media (W) e durata ciclo (minuti) nelle opzioni dell'integrazione",
-        tipo_tariffa_non_configurato:
-          "scegli il tipo di tariffa luce (fissa o indicizzata) nelle opzioni dell'integrazione",
-        tipo_tariffa_non_valido:
-          "tipo di tariffa luce non valido nelle opzioni dell'integrazione",
-        spread_non_configurato:
-          "spread indicizzato non configurato nelle opzioni dell'integrazione",
-        prezzo_fisso_non_configurato:
-          "prezzo fisso luce non configurato nelle opzioni dell'integrazione",
-        dati_orari_non_disponibili:
-          "prezzi orari GME non ancora disponibili",
-        dati_orari_mancanti:
-          "prezzi orari pubblicati insufficienti a coprire l'intero ciclo",
-      };
-      const finoA = a.dati_fino_a
-        ? ` Prezzi pubblicati fino alle ${hhmm(a.dati_fino_a)}.` : "";
-      return `<div class="avvio"><div class="avviotitle">${esc(titolo)}</div>
-        <div class="avvionote">Costo avvio non disponibile:
-        ${esc(motivi[a.motivo] || a.motivo || "dati mancanti")}.${finoA}</div></div>`;
+      return `<div class="sec"><h2>Costo avvio elettrodomestico</h2>
+        <div class="muted">Non disponibile: ${esc(a.motivo || "dati mancanti")}. Configura potenza, durata e tariffa nelle opzioni.</div></div>`;
     }
     const fissa = a.tariffa === "fissa";
-    const oraOra = Array.isArray(a.confronto) && a.confronto.length
-      ? a.confronto[0].inizio : null;
-    const risparmio = a.risparmio_eur != null ? Number(a.risparmio_eur) : 0;
-    const migliore = fissa ? "qualsiasi ora"
-      : `${giornoPrefisso(a.ora_migliore, oraOra)}${hhmm(a.ora_migliore)}`;
-    const col = (label, value, cls) => `
-      <div><div class="avviolab">${esc(label)}</div>
-      <div class="avvioval${cls ? ` ${cls}` : ""}">${value}</div></div>`;
-    let nota;
-    if (fissa) {
-      nota = a.messaggio ||
-        "Tariffa fissa: nessuna differenza di costo tra avviare ora o nelle ore successive.";
-    } else {
-      nota = "Solo materia prima (PUN + spread); oneri, imposte e quota fissa esclusi.";
-      if (risparmio <= 0 && a.messaggio) nota += ` ${a.messaggio}`;
-      if (a.dati_fino_a)
-        nota += ` Prezzi pubblicati fino a ${giornoPrefisso(a.dati_fino_a, oraOra)}${hhmm(a.dati_fino_a)}.`;
-    }
-    return `<div class="avvio">
-      <div class="avviotitle">${esc(titolo)}</div>
+    const oraOra = Array.isArray(a.confronto) && a.confronto.length ? a.confronto[0].inizio : null;
+    const risparmio = Number(a.risparmio_eur || 0);
+    return `<div class="sec"><h2>Costo avvio elettrodomestico${a.potenza_w ? ` · ${fmt(a.potenza_w, 0)} W · ${fmt(a.durata_minuti, 0)} min` : ""}</h2>
       <div class="avviogrid">
-        ${col(`Ora (${hhmm(oraOra)})`, `${fmt(a.costo_ora_eur, 2)} €`)}
-        ${col(`Ora migliore ${migliore}`, `${fmt(a.costo_migliore_eur, 2)} €`,
-          risparmio > 0 ? "good" : "")}
-        ${col("Risparmio stimato", `${fmt(risparmio, 2)} €`,
-          risparmio > 0 ? "good" : "")}
-      </div>
-      <div class="avvionote">${esc(nota)}</div>
-    </div>`;
+        <div><div class="avviolab">Ora (${hhmm(oraOra)})</div><div class="avvioval">${eur(a.costo_ora_eur)}</div></div>
+        <div><div class="avviolab">Ora migliore ${fissa ? "qualsiasi ora" : `${giornoPrefisso(a.ora_migliore, oraOra)}${hhmm(a.ora_migliore)}`}</div>
+        <div class="avvioval${risparmio > 0 ? " green" : ""}">${eur(a.costo_migliore_eur)}</div></div>
+        <div><div class="avviolab">Risparmio stimato</div><div class="avvioval${risparmio > 0 ? " green" : ""}">${eur(risparmio)}</div></div>
+      </div><div class="muted" style="margin-top:8px">${esc(a.messaggio || "Solo materia prima; oneri, imposte e quota fissa esclusi.")}</div></div>`;
+  }
+
+  _content() {
+    const k = KIND[this._kind];
+    const st = this._state();
+    const a = (st && st.attributes) || {};
+    const cf = a.confronto;
+    if (!st || !(a.serie_mensile || []).length)
+      return `<div class="sec"><h2>${k.icon} ${esc(this._config.title || k.title)}</h2>
+        <div class="muted">Dati non disponibili.</div></div>`;
+    const tipo = cf && cf.tipo_attuale
+      ? `tariffa attuale ${cf.tipo_attuale}` : "tariffa da configurare";
+    const tabs = this._kind === "luce" && this._config.mostra_orario !== false
+      ? `<div class="tabs"><button data-tab="mese" class="${this._tab === "mese" ? "on" : ""}">Mese</button>
+         <button data-tab="orario" class="${this._tab === "orario" ? "on" : ""}">🕐 Orario</button></div>` : "";
+    const mese = `${this._verdict(a, cf)}${this._kpis(a, cf)}${this._comparison(cf)}
+      ${this._chart(a, cf)}${this._history(cf)}${this._proposals(a, cf)}${this._scadenze(a)}`;
+    return `<div class="head"><div><div class="title">${k.icon} ${esc(this._config.title || k.title)}</div>
+      <div class="sub">Card separata · ${esc(tipo)}</div></div>
+      <div class="upd">● aggiornato<br>${esc(a.aggiornato || "")}</div></div>
+      ${tabs}${this._tab === "orario" && this._kind === "luce" ? this._orarioSection() : mese}
+      <div class="src">Fonti: ${this._kind === "luce" ? "GME (PUN mensile/orario)" : "ARERA CMEM,m (PSV mesi chiusi), mese corrente stimato"} · proposte Open Data Portale Offerte · oneri e imposte esclusi.</div>`;
   }
 
   _render() {
     if (!this._hass || !this._config) return;
-    const c = this._config;
-    const pun = this._hass.states[c.pun_entity];
-    const psv = this._hass.states[c.psv_entity];
-    const punVal = pun ? parseFloat(pun.state) : NaN;
-    const psvVal = psv ? parseFloat(psv.state) : NaN;
-    let note = `<b>Confronto bollette:</b> spread effettivo = prezzo materia prima in bolletta − indice del mese. Indicativa: luce buona fino a 0,02 €/kWh, gas fino a 0,06 €/Smc.`;
-    const righe = [];
-    if (c.spread_luce != null && !isNaN(punVal))
-      righe.push(`${esc(c.fornitore_luce)}: PUN + ${fmt(c.spread_luce)} = <b>${fmt(punVal + Number(c.spread_luce))} €/kWh</b> stimati`);
-    if (c.spread_gas != null && !isNaN(psvVal))
-      righe.push(`${esc(c.fornitore_gas)}: PSV + ${fmt(c.spread_gas)} = <b>${fmt(psvVal + Number(c.spread_gas))} €/Smc</b> stimati`);
-    if (righe.length) note += `<br>${righe.join("<br>")}`;
-    this.innerHTML = `
-    <style>
-      .ie-card{background:var(--ha-card-background,var(--card-background-color));border-radius:24px;
-        padding:18px;color:var(--primary-text-color);font-family:var(--primary-font-family,Arial,sans-serif);
-        box-shadow:var(--ha-card-box-shadow,none)}
-      .ie-card h1{font-size:18px;margin:0 0 4px}
-      .sub{color:var(--secondary-text-color);font-size:13px;margin-bottom:8px}
-      .row{display:flex;justify-content:space-between;align-items:baseline;margin-top:14px}
-      .name{font-weight:700}.val{font-size:26px;font-weight:800}
-      .unit{color:var(--secondary-text-color);font-size:13px}
-      .delta{color:#ff9f0a;font-size:13px;min-height:16px;margin-top:6px}
-      .delta.good{color:#30d158}
-      .chips{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
-      .chip{background:var(--secondary-background-color);border-radius:999px;
-        padding:4px 10px;font-size:12px;color:var(--secondary-text-color)}
-      .chip b{color:var(--primary-text-color)}
-      .bars{display:flex;align-items:flex-end;gap:3px;height:104px;margin-top:10px;
-        border-bottom:1px solid var(--divider-color)}
-      .b{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;height:100%;justify-content:flex-end;min-width:0}
-      .bar{width:100%;border-radius:4px 4px 0 0;background:#ffd60a}
-      .bar.psv{background:#64d2ff}
-      .bar.part{opacity:.6;background:repeating-linear-gradient(45deg,#ffd60a 0 6px,#b89a00 6px 12px)}
-      .bar.psv.part{background:repeating-linear-gradient(45deg,#64d2ff 0 6px,#2f7ea6 6px 12px)}
-      label{font-size:10px;color:var(--secondary-text-color);text-align:center;line-height:1.25;min-height:25px}
+    this.innerHTML = `<style>${IE_CSS}</style><div class="ie-card">${this._content()}</div>`;
+    this.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => {
+      this._tab = b.dataset.tab; this._render();
+    });
+  }
+}
 
-      .vshead{font-weight:700;margin-top:16px}
-      .vshead span{color:var(--secondary-text-color);font-size:12px;font-weight:400}
-      .vs{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:stretch;margin-top:10px}
-      .vsbox{background:var(--secondary-background-color);border-radius:16px;padding:14px;text-align:center}
-      .vsbox.win{outline:2px solid #34c759}
-      .vslab{font-size:12px;color:var(--secondary-text-color);text-transform:uppercase;letter-spacing:.5px}
-      .vsprice{font-size:26px;font-weight:800;margin:6px 0 2px}
-      .vsunit{font-size:12px;color:var(--secondary-text-color)}
-      .vsmonth{font-size:15px;margin-top:8px}
-      .vsbadge{display:inline-block;background:#34c759;color:#000;font-size:11px;font-weight:700;border-radius:999px;padding:2px 8px;margin-top:8px}
-      .vsmid{align-self:center;font-weight:700;color:var(--secondary-text-color)}
-      .vsbar{height:10px;border-radius:999px;background:var(--divider-color);margin-top:12px;overflow:hidden;display:flex}
-      .vsbar i{display:block;height:100%}
-      .vsf{background:#34c759}.vsi{background:#ff453a}
-      .vslegend{display:flex;justify-content:space-between;font-size:11px;color:var(--secondary-text-color);margin-top:4px}
-      .vsverdict{margin-top:12px;background:var(--secondary-background-color);border-radius:16px;padding:12px 14px;font-size:14px;line-height:1.45}
-      .vsverdict b{color:#34c759}
-      .hbars{display:flex;align-items:flex-end;gap:3px;height:88px;margin-top:10px;
-        border-bottom:1px solid var(--divider-color)}
-      .hbar{width:100%;border-radius:4px 4px 0 0;background:#ffd60a}
-      .hbar.past{background:#636366}
-      .hbar.cur{background:#ff9f0a}
-      .hbar.missing{background:var(--divider-color);opacity:.4}
-      .hmeta{display:flex;flex-wrap:wrap;gap:6px 16px;color:#ff9f0a;
-        font-size:13px;margin-top:8px}
-      .avvio{background:var(--secondary-background-color);border-radius:16px;
-        padding:14px;margin-top:14px}
-      .avviotitle{font-weight:700;font-size:14px}
-      .avviogrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:10px}
-      .avviolab{color:var(--secondary-text-color);font-size:12px;min-height:28px}
-      .avvioval{font-size:24px;font-weight:800}
-      .avvioval.good{color:#30d158}
-      .avvionote{color:var(--secondary-text-color);font-size:12.5px;
-        line-height:1.45;margin-top:10px}
-      .note{margin-top:16px;background:var(--secondary-background-color);border-radius:12px;padding:12px;font-size:13px;line-height:1.45}
-      .src{color:var(--secondary-text-color);font-size:11px;margin-top:12px;line-height:1.4}
-    </style>
-    <div class="ie-card">
-      <h1>⚡ Indici energia</h1>
-      <div class="sub">Andamento mensile${c.mostra_orario === false ? "" : " · PUN orario e costo avvio"}</div>
-      ${this._section("PUN luce", pun, "valore_kwh", "€/kWh", "", "parziale", "PUN", "kWh")}
-      ${c.mostra_orario === false ? "" : this._orarioSection()}
-      ${this._section("PSV gas", psv, "valore_smc", "€/Smc", "psv",
-        psv && psv.attributes.stima ? "stima" : "parziale", "PSV", "Smc")}
-      <div class="note">${note}</div>
-      <div class="src">* Mese in corso, barra tratteggiata. PUN mensile e orario: GME (domani dopo la pubblicazione del pomeriggio). PSV mesi chiusi: ARERA (CMEM,m); mese corrente stimato ed etichettato.</div>
-    </div>`;
-  }
+class IndiciEnergiaLuceCard extends IndiciEnergiaCommodityCard {
+  constructor() { super("luce"); }
+  static getConfigElement() { return document.createElement("indici-energia-luce-card-editor"); }
+  static getStubConfig() { return { mostra_orario: true }; }
 }
-// Editor visivo (getConfigElement): opzioni reali della card via ha-form.
-// Chiavi non gestite (es. type, grid_options, chiavi future/YAML) sono
-// preservate; valori vuoti o uguali al default vengono rimossi dalla
-// configurazione, cosi' resta pulita e il default continua ad applicarsi.
-const IE_EDITOR_SCHEMA = [
-  { name: "mostra_orario", label: "Mostra PUN orario e costo avvio",
-    default: true, selector: { boolean: {} } },
-  { name: "spread_luce", label: "Spread luce sopra il PUN (€/kWh, vuoto = non mostrato)",
-    selector: { number: { min: -1, max: 1, step: 0.001, mode: "box" } } },
-  { name: "fornitore_luce", label: "Nome fornitore luce (per lo spread)",
-    default: "Octopus", selector: { text: {} } },
-  { name: "spread_gas", label: "Spread gas sopra il PSV (€/Smc, vuoto = non mostrato)",
-    selector: { number: { min: -1, max: 1, step: 0.001, mode: "box" } } },
-  { name: "fornitore_gas", label: "Nome fornitore gas (per lo spread)",
-    default: "Duferco", selector: { text: {} } },
-  { name: "pun_entity", label: "Sensore PUN mensile",
-    default: "sensor.indici_energia_pun_mensile",
-    selector: { entity: { domain: "sensor" } } },
-  { name: "psv_entity", label: "Sensore PSV mensile",
-    default: "sensor.indici_energia_psv_mensile",
-    selector: { entity: { domain: "sensor" } } },
-  { name: "pun_orario_entity", label: "Sensore PUN orario",
-    default: "sensor.indici_energia_pun_orario",
-    selector: { entity: { domain: "sensor" } } },
-  { name: "costo_avvio_entity", label: "Sensore costo avvio elettrodomestico",
-    default: "sensor.indici_energia_costo_avvio_elettrodomestico",
-    selector: { entity: { domain: "sensor" } } },
-];
-function ieEditorData(config) {
-  const data = { ...(config || {}) };
-  for (const f of IE_EDITOR_SCHEMA)
-    if (data[f.name] === undefined && f.default !== undefined)
-      data[f.name] = f.default;
-  return data;
+class IndiciEnergiaGasCard extends IndiciEnergiaCommodityCard {
+  constructor() { super("gas"); }
+  static getConfigElement() { return document.createElement("indici-energia-gas-card-editor"); }
+  static getStubConfig() { return {}; }
 }
-function ieCleanConfig(config, value) {
-  const out = { ...(config || {}) };
-  for (const f of IE_EDITOR_SCHEMA) {
-    let v = value ? value[f.name] : undefined;
-    if (v === "" || v === null || v === undefined) { delete out[f.name]; continue; }
-    if (f.selector && f.selector.number) v = Number(v);
-    if (f.default !== undefined && v === f.default) { delete out[f.name]; continue; }
-    out[f.name] = v;
-  }
-  return out;
-}
-class IndiciEnergiaCardEditor extends HTMLElement {
+
+// Card combinata legacy: Luce (con orario) + Gas nella stessa card.
+class IndiciEnergiaCard extends HTMLElement {
   setConfig(config) {
-    const next = { ...(config || {}) };
-    // Lovelace richiama setConfig con la config appena emessa da noi:
-    // non ricostruire il form (perderebbe il focus).
-    if (this._rendered &&
-        JSON.stringify(next) === JSON.stringify(this._config)) return;
-    this._config = next;
-    this._render();
+    this._config = { mostra_orario: true, ...config };
+    this._luce = new IndiciEnergiaLuceCard();
+    this._gas = new IndiciEnergiaGasCard();
+    this._luce.setConfig(config || {});
+    this._gas.setConfig(config || {});
   }
   set hass(hass) {
     this._hass = hass;
-    const form = this.querySelector("ha-form");
-    if (form) form.hass = hass;
-  }
-  _render() {
-    this._rendered = true;
-    this.innerHTML = `<div style="display:grid;gap:12px;padding:8px 0">
-      <div style="color:var(--secondary-text-color);font-size:.9em">Prezzi fissi, spread di confronto e costo avvio si configurano nelle opzioni dell'integrazione Indici Energia, non nella card.</div>
-    </div>`;
-    const form = document.createElement("ha-form");
-    form.hass = this._hass;
-    form.data = ieEditorData(this._config);
-    form.schema = IE_EDITOR_SCHEMA;
-    form.computeLabel = field => field.label || field.name;
-    form.addEventListener("value-changed", ev => {
-      const config = ieCleanConfig(this._config, ev.detail.value);
-      this._config = config;
-      this.dispatchEvent(new CustomEvent("config-changed", {
-        detail: { config }, bubbles: true, composed: true,
-      }));
+    if (!this._luce) this.setConfig(this._config || {});
+    this.innerHTML = `<style>${IE_CSS}</style><div class="ie-card" id="ie-luce"></div>
+      <div class="ie-card" id="ie-gas" style="margin-top:12px"></div>`;
+    const luce = this.querySelector("#ie-luce"), gas = this.querySelector("#ie-gas");
+    this._luce._hass = hass; this._gas._hass = hass;
+    luce.innerHTML = this._luce._content();
+    gas.innerHTML = this._gas._content();
+    luce.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => {
+      this._luce._tab = b.dataset.tab; this.hass = hass;
     });
-    this.firstElementChild.appendChild(form);
   }
+  getCardSize() { return 16; }
+  static getConfigElement() { return document.createElement("indici-energia-card-editor"); }
+  static getStubConfig() { return { mostra_orario: true }; }
 }
-if (!customElements.get("indici-energia-card-editor"))
-  customElements.define("indici-energia-card-editor", IndiciEnergiaCardEditor);
-if (!customElements.get("indici-energia-card"))
-  customElements.define("indici-energia-card", IndiciEnergiaCard);
 
+const IE_CSS = `
+  .ie-card{background:var(--ha-card-background,var(--card-background-color));border-radius:24px;
+    padding:18px;color:var(--primary-text-color);font-family:var(--primary-font-family,Arial,sans-serif);
+    box-shadow:var(--ha-card-box-shadow,none);box-sizing:border-box}
+  .ie-card *{box-sizing:border-box}
+  .head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+  .title{font-size:20px;font-weight:800}.sub{color:var(--secondary-text-color);font-size:12px;margin-top:2px}
+  .upd{color:#30d158;font-size:11px;text-align:right;white-space:nowrap}
+  .verdict{margin-top:16px;background:linear-gradient(135deg,#123524,#173d2a);border:1px solid #256b45;
+    border-radius:20px;padding:16px;color:#eef3f7}
+  .verdict.warn{background:linear-gradient(135deg,#3a2a12,#4a3517);border-color:#7a5a1d}
+  .vk{color:#8ee6ae;font-size:12px;font-weight:800;letter-spacing:.06em}
+  .verdict.warn .vk{color:#ffcf7a}
+  .vbig{font-size:25px;font-weight:850;margin:5px 0}
+  .verdict p{margin:0;color:#d7e2da;line-height:1.45;font-size:14px}
+  .tabs{display:grid;grid-template-columns:1fr 1fr;background:var(--secondary-background-color);
+    border-radius:999px;padding:4px;margin:16px 0 4px}
+  .tabs button{border:0;background:transparent;color:var(--secondary-text-color);
+    padding:9px;border-radius:999px;font-weight:700;cursor:pointer;font-size:14px}
+  .tabs button.on{background:linear-gradient(90deg,#0091c9,#673ab7);color:#fff}
+  .kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+  .kpi{background:var(--secondary-background-color);border-radius:18px;padding:14px;min-width:0}
+  .kpi label{color:var(--secondary-text-color);font-size:12px}
+  .kpi b{display:block;font-size:24px;margin:4px 0;overflow-wrap:anywhere}
+  .kpi small{color:var(--secondary-text-color)}
+  .green{color:#30d158}.red{color:#ff6b5e}.amber{color:#ffb340}
+  .sec{background:var(--secondary-background-color);border-radius:20px;padding:16px;margin-top:12px}
+  .sec h2{font-size:16px;margin:0 0 4px}
+  .muted{color:var(--secondary-text-color);font-size:12.5px;line-height:1.45}
+  .vs{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:stretch;margin-top:12px}
+  .vsbox{background:var(--ha-card-background,var(--card-background-color));border-radius:16px;padding:13px;text-align:center;min-width:0}
+  .vsbox.win{outline:2px solid #34c759}
+  .vslab{color:var(--secondary-text-color);font-size:11px;text-transform:uppercase}
+  .vsprice{font-size:25px;font-weight:800;margin:5px}
+  .vsunit{font-size:12px;color:var(--secondary-text-color);line-height:1.4}
+  .vsmonth{font-size:15px;margin-top:8px}
+  .vsbadge{display:inline-block;background:#34c759;color:#04150a;border-radius:999px;
+    padding:3px 9px;font-size:11px;font-weight:850;margin-top:8px}
+  .vsmid{align-self:center;color:var(--secondary-text-color);font-weight:800}
+  .vsbar{height:10px;border-radius:999px;background:var(--divider-color);margin-top:12px;overflow:hidden;display:flex}
+  .vsbar i{display:block;height:100%}.vsf{background:#34c759}.vsi{background:#ff453a}
+  .vslegend{display:flex;justify-content:space-between;font-size:11px;color:var(--secondary-text-color);margin-top:4px}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .chip{background:var(--ha-card-background,var(--card-background-color));border-radius:999px;padding:7px 11px;font-size:12.5px}
+  .chip b{color:#ffd60a}
+  .bars{display:flex;align-items:flex-end;gap:5px;height:150px;margin-top:16px;
+    border-bottom:1px solid var(--divider-color);position:relative}
+  .b{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;height:100%;
+    justify-content:flex-end;min-width:0}
+  .bar{width:100%;border-radius:5px 5px 0 0;background:#ffd60a}
+  .bar.psv{background:#64d2ff}
+  .bar.part{opacity:.75;background:repeating-linear-gradient(45deg,#ffd60a 0 6px,#a98d00 6px 12px)}
+  .bar.psv.part{background:repeating-linear-gradient(45deg,#64d2ff 0 6px,#2f7ea6 6px 12px)}
+  .b label{font-size:10px;color:var(--secondary-text-color)}
+  .fixedline{position:absolute;left:0;right:0;border-top:2px dashed #30d158;pointer-events:none}
+  .fixedline span{position:absolute;right:0;top:-18px;color:#30d158;font-size:11px;
+    background:var(--secondary-background-color);padding:0 4px}
+  table{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px}
+  td,th{padding:8px 4px;border-bottom:1px solid var(--divider-color);text-align:right}
+  td:first-child,th:first-child{text-align:left}
+  th{color:var(--secondary-text-color);font-weight:600}
+  .formula{background:var(--ha-card-background,var(--card-background-color));border-radius:12px;
+    padding:9px 12px;font-size:12px;margin-top:10px;line-height:1.5}
+  .offer{display:flex;justify-content:space-between;gap:10px;
+    background:var(--ha-card-background,var(--card-background-color));
+    border-radius:14px;padding:11px 13px;margin-top:8px;align-items:center}
+  .offer.best{outline:2px solid #34c759}.offer.cur{outline:1px dashed #64d2ff}
+  .offer .who{font-weight:750;font-size:13.5px;overflow-wrap:anywhere}
+  .offer .det{color:var(--secondary-text-color);font-size:11.5px;line-height:1.4;margin-top:2px;overflow-wrap:anywhere}
+  .offer .tot{text-align:right;white-space:nowrap}.offer .tot b{font-size:17px}
+  .offer .tot small{display:block;color:var(--secondary-text-color);font-size:10.5px}
+  .note{color:#ffcf7a;font-size:11.5px;line-height:1.5;margin-top:10px}
+  .hbars{display:flex;align-items:flex-end;gap:3px;height:110px;margin-top:14px;
+    border-bottom:1px solid var(--divider-color)}
+  .hbar{width:100%;border-radius:4px 4px 0 0;background:#ffd60a}
+  .hbar.past{background:#636366}.hbar.cur{background:#ff9f0a}
+  .hbar.missing{background:var(--divider-color);opacity:.4}
+  .avviogrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:10px}
+  .avviolab{color:var(--secondary-text-color);font-size:12px;min-height:28px}
+  .avvioval{font-size:24px;font-weight:800}
+  .src{color:var(--secondary-text-color);font-size:11px;margin-top:12px;line-height:1.4}
+  @media(max-width:420px){.kpis{grid-template-columns:1fr 1fr}.vsprice{font-size:21px}
+    .avvioval{font-size:19px}.offer{align-items:flex-start}}
+`;
+
+// Editor visivi: chiavi ignote preservate, vuoti/default rimossi.
+function ieSchema(kind) {
+  const common = [
+    { name: "title", label: "Titolo (vuoto = predefinito)", selector: { text: {} } },
+    { name: "mostra_proposte", label: "Mostra proposte cambio offerta ARERA",
+      default: true, selector: { boolean: {} } },
+    { name: "mostra_storico", label: "Mostra simulazione storica",
+      default: true, selector: { boolean: {} } },
+  ];
+  if (kind === "luce") return [
+    { name: "mostra_orario", label: "Mostra scheda PUN orario e costo avvio",
+      default: true, selector: { boolean: {} } },
+    ...common,
+    { name: "pun_entity", label: "Sensore PUN mensile",
+      default: "sensor.indici_energia_pun_mensile", selector: { entity: { domain: "sensor" } } },
+    { name: "pun_orario_entity", label: "Sensore PUN orario",
+      default: "sensor.indici_energia_pun_orario", selector: { entity: { domain: "sensor" } } },
+    { name: "costo_avvio_entity", label: "Sensore costo avvio elettrodomestico",
+      default: "sensor.indici_energia_costo_avvio_elettrodomestico",
+      selector: { entity: { domain: "sensor" } } },
+  ];
+  if (kind === "gas") return [
+    ...common,
+    { name: "psv_entity", label: "Sensore PSV mensile",
+      default: "sensor.indici_energia_psv_mensile", selector: { entity: { domain: "sensor" } } },
+  ];
+  return [
+    { name: "mostra_orario", label: "Mostra PUN orario e costo avvio",
+      default: true, selector: { boolean: {} } },
+    ...common,
+    { name: "pun_entity", label: "Sensore PUN mensile",
+      default: "sensor.indici_energia_pun_mensile", selector: { entity: { domain: "sensor" } } },
+    { name: "psv_entity", label: "Sensore PSV mensile",
+      default: "sensor.indici_energia_psv_mensile", selector: { entity: { domain: "sensor" } } },
+    { name: "pun_orario_entity", label: "Sensore PUN orario",
+      default: "sensor.indici_energia_pun_orario", selector: { entity: { domain: "sensor" } } },
+    { name: "costo_avvio_entity", label: "Sensore costo avvio elettrodomestico",
+      default: "sensor.indici_energia_costo_avvio_elettrodomestico",
+      selector: { entity: { domain: "sensor" } } },
+  ];
+}
+function ieEditorClass(kind) {
+  return class extends HTMLElement {
+    setConfig(config) {
+      const next = { ...(config || {}) };
+      if (this._rendered && JSON.stringify(next) === JSON.stringify(this._config)) return;
+      this._config = next;
+      this._render();
+    }
+    set hass(hass) {
+      this._hass = hass;
+      const form = this.querySelector("ha-form");
+      if (form) form.hass = hass;
+    }
+    _render() {
+      this._rendered = true;
+      const schema = ieSchema(kind);
+      this.innerHTML = `<div style="display:grid;gap:12px;padding:8px 0">
+        <div style="color:var(--secondary-text-color);font-size:.9em">Tariffa attuale, alternativa, consumi e proposte ARERA si configurano nelle opzioni dell'integrazione Indici Energia o dalla pagina Habix, non nella card.</div>
+      </div>`;
+      const form = document.createElement("ha-form");
+      form.hass = this._hass;
+      const data = { ...(this._config || {}) };
+      for (const f of schema)
+        if (data[f.name] === undefined && f.default !== undefined) data[f.name] = f.default;
+      form.data = data;
+      form.schema = schema;
+      form.computeLabel = field => field.label || field.name;
+      form.addEventListener("value-changed", ev => {
+        const config = { ...(this._config || {}) };
+        for (const f of schema) {
+          const v = ev.detail.value ? ev.detail.value[f.name] : undefined;
+          if (v === "" || v === null || v === undefined ||
+              (f.default !== undefined && v === f.default)) delete config[f.name];
+          else config[f.name] = v;
+        }
+        this._config = config;
+        this.dispatchEvent(new CustomEvent("config-changed", {
+          detail: { config }, bubbles: true, composed: true,
+        }));
+      });
+      this.firstElementChild.appendChild(form);
+    }
+  };
+}
+for (const [tag, cls] of [
+  ["indici-energia-card", IndiciEnergiaCard],
+  ["indici-energia-luce-card", IndiciEnergiaLuceCard],
+  ["indici-energia-gas-card", IndiciEnergiaGasCard],
+  ["indici-energia-card-editor", ieEditorClass("combinata")],
+  ["indici-energia-luce-card-editor", ieEditorClass("luce")],
+  ["indici-energia-gas-card-editor", ieEditorClass("gas")],
+]) {
+  if (!customElements.get(tag)) customElements.define(tag, cls);
+}
 window.customCards = window.customCards || [];
-if (!window.customCards.some(c => c.type === "indici-energia-card"))
-  window.customCards.push({
-    type: "indici-energia-card",
-    name: "Indici Energia",
-    description: "PUN e PSV mensili, PUN orario, confronto fissa/indicizzata e costo avvio elettrodomestico.",
-    preview: true,
-  });
+for (const card of [
+  { type: "indici-energia-luce-card", name: "Indici Energia · Luce",
+    description: "PUN, confronto bidirezionale fissa/indicizzata, proposte ARERA a costo totale, PUN orario e costo avvio.",
+    preview: true },
+  { type: "indici-energia-gas-card", name: "Indici Energia · Gas",
+    description: "PSV, confronto bidirezionale indicizzata/fissa, proposte ARERA a costo totale e storico.",
+    preview: true },
+  { type: "indici-energia-card", name: "Indici Energia",
+    description: "Card combinata Luce + Gas (legacy): preferire le card separate.",
+    preview: true },
+]) {
+  if (!window.customCards.some(c => c.type === card.type))
+    window.customCards.push(card);
+}
 console.info(`Indici Energia card ${VERSION}`);
