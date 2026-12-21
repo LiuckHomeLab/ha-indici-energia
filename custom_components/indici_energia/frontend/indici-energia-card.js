@@ -1,5 +1,5 @@
 // Indici Energia card — custom:indici-energia-card, -luce-card, -gas-card
-const VERSION = "0.6.1";
+const VERSION = "0.6.2";
 const MESI = ["gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"];
 const MESI_L = ["gennaio","febbraio","marzo","aprile","maggio","giugno","luglio","agosto","settembre","ottobre","novembre","dicembre"];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -25,6 +25,7 @@ const MOTIVI = {
   indice_mese_chiuso_non_disponibile: "nessun mese chiuso dell'indice disponibile",
   comune_non_configurato: "configura il comune nelle opzioni per le proposte ARERA",
   consumo_annuo_non_configurato: "configura il consumo per classificare le proposte",
+  aggiornamento_in_corso: "aggiornamento proposte in corso",
   catalogo_arera_non_disponibile: "catalogo Open Data ARERA non disponibile al momento",
   nessuna_proposta_leggibile: "nessuna proposta leggibile per comune e consumi configurati",
   proposte_disattivate: "proposte disattivate nelle opzioni",

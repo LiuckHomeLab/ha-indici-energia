@@ -139,6 +139,11 @@ class IndiciCoordinator(DataUpdateCoordinator):
         self._cache: dict = {}
         self._loaded = False
         self._last_local_refresh = 0.0
+        # Le proposte ARERA (cataloghi grandi, download lento) non
+        # devono bloccare il setup/reload dell'entry: al primo giro
+        # si usano quelle in cache e lo scarico parte in background
+        # subito dopo (vedi async_setup_entry).
+        self._defer_proposte = True
         # Consumo reale da sensore: ricalcola il confronto in locale
         # (niente scarichi) al cambio, con throttle anti-raffica.
         entities = [
@@ -576,6 +581,33 @@ class IndiciCoordinator(DataUpdateCoordinator):
                 and cached.get("fingerprint") == fingerprint \
                 and not cached.get("errore"):
             return cached
+        if self._defer_proposte:
+            self._defer_proposte = False
+            if cached and cached.get("luce"):
+                return cached
+            result = {
+                "aggiornato": today.isoformat(),
+                "fingerprint": fingerprint,
+                "fonte": "Open Data Portale Offerte (ARERA/Acquirente Unico)",
+                "errore": None,
+            }
+            for kind in ("luce", "gas"):
+                annual, annual_source = self._annual_consumption(
+                    kind, confronto.get(kind))
+                result[kind] = offers.rank_offers(
+                    [], fornitura=kind, annual_consumption=annual,
+                    index_mean=(confronto.get(kind) or {}).get(
+                        "indice_media_12_mesi"),
+                    current_annual_total=self._current_annual_total(
+                        kind, confronto.get(kind)),
+                    comune=cfg.get(CONF_COMUNE), cap=cfg.get(CONF_CAP),
+                    tipo_preferito=cfg.get(CONF_TIPO_PROPOSTE)
+                    or DEFAULT_TIPO_PROPOSTE,
+                    today=today)
+                result[kind]["consumo_annuo_fonte"] = annual_source
+                result[kind].update(
+                    disponibile=False, motivo="aggiornamento_in_corso")
+            return result
         result = {
             "aggiornato": today.isoformat(),
             "fingerprint": fingerprint,

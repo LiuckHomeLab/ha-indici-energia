@@ -77,6 +77,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_reload))
+    # Proposte ARERA in background: il primo refresh le ha differite
+    # per non tenere l'entry in setup_in_progress durante lo scarico
+    # dei cataloghi.
+    entry.async_create_background_task(
+        hass, coordinator.async_request_refresh(),
+        "indici_energia_proposte_arera",
+    )
     return True
 
 
